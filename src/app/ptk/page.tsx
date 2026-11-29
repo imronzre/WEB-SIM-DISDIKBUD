@@ -1,0 +1,921 @@
+'use client';
+
+import React, { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+import {
+    UserCheck,
+    Search,
+    Plus,
+    Pencil,
+    Trash2,
+    Phone,
+} from 'lucide-react';
+import AppLayout from '@/components/layout/AppLayout';
+import { Card, CardContent } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Badge, JenjangBadge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
+import { AppDataStore } from '@/lib/store';
+import {
+    PTK,
+    Lembaga,
+    Kecamatan,
+    UserProfile,
+    Jenjang,
+    normalizeRole,
+} from '@/lib/types';
+
+function toValidJenjang(val?: string | null): Jenjang {
+    const upper = (val ?? '').toUpperCase();
+    if (upper === 'KB' || upper === 'TK' || upper === 'SPS' || upper === 'TPA') {
+        return upper;
+    }
+    return 'TK';
+}
+
+function resolveOperatorSchool(
+    user: UserProfile,
+    allLembaga: Lembaga[]
+): Lembaga | undefined {
+    if (user.lembaga_id) {
+        const byId = allLembaga.find(
+            (item) => String(item.id) === String(user.lembaga_id)
+        );
+        if (byId) return byId;
+    }
+
+    const userLembagaNama = (user.lembaga_nama ?? '').trim().toLowerCase();
+    if (userLembagaNama) {
+        const byName = allLembaga.find(
+            (item) => (item.nama ?? '').trim().toLowerCase() === userLembagaNama
+        );
+        if (byName) return byName;
+    }
+
+    const email = (user.email ?? '').trim().toLowerCase();
+    const namaAkun = (user.nama ?? '').trim().toLowerCase();
+
+    if (
+        email.includes('ampel') ||
+        namaAkun.includes('ampel') ||
+        namaAkun.includes('tk negeri pembina')
+    ) {
+        const existingAmpel = allLembaga.find(
+            (item) =>
+                String(item.id) === 'lem-ampel' ||
+                (item.nama ?? '').trim().toLowerCase() === 'tk negeri pembina ampel'
+        );
+        if (existingAmpel) return existingAmpel;
+
+        return AppDataStore.addLembaga({
+            id: user.lembaga_id || 'lem-ampel',
+            nama: user.lembaga_nama || 'TK Negeri Pembina Ampel',
+            kecamatan_id: user.kecamatan_id || 'kec-ampel',
+            kecamatan_nama: user.kecamatan_nama || 'Ampel',
+            jenjang: 'TK',
+        });
+    }
+
+    if (user.lembaga_nama) {
+        return AppDataStore.addLembaga({
+            id: user.lembaga_id || undefined,
+            nama: user.lembaga_nama,
+            kecamatan_id: user.kecamatan_id,
+            kecamatan_nama: user.kecamatan_nama,
+        });
+    }
+
+    return undefined;
+}
+
+function formatWaLink(rawPhone: string): string {
+    const digits = (rawPhone ?? '').replace(/[^0-9]/g, '');
+    if (!digits) return '#';
+    if (digits.startsWith('0')) {
+        return `https://wa.me/62${digits.slice(1)}`;
+    }
+    if (digits.startsWith('62')) {
+        return `https://wa.me/${digits}`;
+    }
+    return `https://wa.me/62${digits}`;
+}
+
+function PTKContent() {
+    const searchParams = useSearchParams();
+    const preselectedLembaga = searchParams?.get('lembaga_id') || 'all';
+    const preselectedKecamatan = searchParams?.get('kecamatan_id') || 'all';
+
+    const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+    const [ptkList, setPtkList] = useState<PTK[]>([]);
+    const [lembagaList, setLembagaList] = useState<Lembaga[]>([]);
+    const [kecamatanList, setKecamatanList] = useState<Kecamatan[]>([]);
+
+    // Filters
+    const [searchQuery, setSearchQuery] = useState('');
+    const [selectedKecamatan, setSelectedKecamatan] = useState('all');
+    const [selectedLembaga, setSelectedLembaga] = useState('all');
+    const [selectedJabatan, setSelectedJabatan] = useState('all');
+
+    // Pagination
+    const [currentPage, setCurrentPage] = useState(1);
+    const itemsPerPage = 8;
+
+    // Modal State
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editingPTK, setEditingPTK] = useState<PTK | null>(null);
+    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+    // Form Fields
+    const [formNama, setFormNama] = useState('');
+    const [formNuptk, setFormNuptk] = useState('');
+    const [formJabatan, setFormJabatan] = useState<'Kepala Sekolah' | 'Guru'>('Guru');
+    const [formAlamat, setFormAlamat] = useState('');
+    const [formNoWa, setFormNoWa] = useState('');
+    const [formLembagaId, setFormLembagaId] = useState('');
+    const [formError, setFormError] = useState('');
+
+    const loadData = () => {
+        let user = AppDataStore.getCurrentUser();
+        const role = normalizeRole(user.role);
+
+        const allLembaga = AppDataStore.getLembagaList();
+        const allKecamatan = AppDataStore.getKecamatan();
+        const allPTK = AppDataStore.getPTKList();
+
+        if (role === 'operator_sekolah') {
+            const resolvedSchool = resolveOperatorSchool(user, allLembaga);
+            const ownLembagaId = resolvedSchool
+                ? String(resolvedSchool.id)
+                : user.lembaga_id
+                    ? String(user.lembaga_id)
+                    : '';
+            const ownSchoolName = (
+                resolvedSchool?.nama ??
+                user.lembaga_nama ??
+                ''
+            )
+                .trim()
+                .toLowerCase();
+
+            if (
+                resolvedSchool &&
+                (String(user.lembaga_id || '') !== String(resolvedSchool.id) ||
+                    !user.kecamatan_id)
+            ) {
+                user = {
+                    ...user,
+                    lembaga_id: String(resolvedSchool.id),
+                    lembaga_nama: resolvedSchool.nama,
+                    kecamatan_id: resolvedSchool.kecamatan_id,
+                    kecamatan_nama: resolvedSchool.kecamatan_nama,
+                };
+                if (typeof window !== 'undefined') {
+                    localStorage.setItem('boyolali_current_user', JSON.stringify(user));
+                }
+            }
+
+            setCurrentUser(user);
+
+            const ownLembaga = resolvedSchool
+                ? [resolvedSchool]
+                : ownLembagaId
+                    ? allLembaga.filter((item) => String(item.id) === ownLembagaId)
+                    : [];
+            const ownKecId = resolvedSchool?.kecamatan_id
+                ? String(resolvedSchool.kecamatan_id)
+                : user.kecamatan_id
+                    ? String(user.kecamatan_id)
+                    : '';
+
+            setLembagaList(ownLembaga);
+            setKecamatanList(
+                ownKecId
+                    ? allKecamatan.filter((k) => String(k.id) === ownKecId)
+                    : []
+            );
+            setPtkList(
+                allPTK.filter(
+                    (p) =>
+                        (ownLembagaId && String(p.lembaga_id) === ownLembagaId) ||
+                        (ownSchoolName &&
+                            (p.lembaga_nama ?? '').trim().toLowerCase() === ownSchoolName)
+                )
+            );
+            setSelectedKecamatan('all');
+            setSelectedLembaga(ownLembagaId || 'none');
+        } else if (role === 'admin_kecamatan') {
+            setCurrentUser(user);
+            const ownKecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
+            const ownKecName = (user.kecamatan_nama ?? '').trim().toLowerCase();
+            const kecLembaga = allLembaga.filter(
+                (item) =>
+                    (ownKecId && String(item.kecamatan_id) === ownKecId) ||
+                    (ownKecName &&
+                        (item.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName)
+            );
+            const allowedLembagaIds = new Set(
+                kecLembaga.map((item) => String(item.id))
+            );
+
+            setLembagaList(kecLembaga);
+            setKecamatanList(
+                ownKecId
+                    ? allKecamatan.filter((k) => String(k.id) === ownKecId)
+                    : []
+            );
+            setPtkList(
+                allPTK.filter(
+                    (p) =>
+                        (ownKecId && String(p.kecamatan_id) === ownKecId) ||
+                        (ownKecName &&
+                            (p.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName) ||
+                        allowedLembagaIds.has(String(p.lembaga_id))
+                )
+            );
+            setSelectedKecamatan(ownKecId || 'none');
+            if (
+                preselectedLembaga !== 'all' &&
+                allowedLembagaIds.has(String(preselectedLembaga))
+            ) {
+                setSelectedLembaga(String(preselectedLembaga));
+            } else {
+                setSelectedLembaga('all');
+            }
+        } else {
+            // Admin Dinas
+            setCurrentUser(user);
+            setLembagaList(allLembaga);
+            setKecamatanList(allKecamatan);
+            setPtkList(allPTK);
+
+            if (preselectedLembaga !== 'all') {
+                const targetLembaga = allLembaga.find(
+                    (item) => String(item.id) === String(preselectedLembaga)
+                );
+                if (targetLembaga) {
+                    setSelectedKecamatan(String(targetLembaga.kecamatan_id));
+                    setSelectedLembaga(String(targetLembaga.id));
+                }
+            } else {
+                setSelectedKecamatan(preselectedKecamatan);
+                setSelectedLembaga('all');
+            }
+        }
+    };
+
+    useEffect(() => {
+        loadData();
+    }, [preselectedLembaga, preselectedKecamatan]);
+
+    if (!currentUser) return null;
+
+    const role = normalizeRole(currentUser.role);
+    const ownSchool = role === 'operator_sekolah' ? lembagaList[0] : undefined;
+    const effectiveOperatorLembagaId =
+        ownSchool?.id || currentUser.lembaga_id || '';
+    const effectiveOperatorSchoolName = (
+        ownSchool?.nama ??
+        currentUser.lembaga_nama ??
+        ''
+    )
+        .trim()
+        .toLowerCase();
+
+    const filteredPTK = ptkList.filter((p) => {
+        if (role === 'operator_sekolah') {
+            const matchId =
+                effectiveOperatorLembagaId &&
+                String(p.lembaga_id) === String(effectiveOperatorLembagaId);
+            const matchName =
+                effectiveOperatorSchoolName &&
+                (p.lembaga_nama ?? '').trim().toLowerCase() ===
+                effectiveOperatorSchoolName;
+            if (!matchId && !matchName) return false;
+        }
+
+        if (role === 'admin_kecamatan') {
+            const ownKecId = currentUser.kecamatan_id
+                ? String(currentUser.kecamatan_id)
+                : '';
+            const ownKecName = (currentUser.kecamatan_nama ?? '')
+                .trim()
+                .toLowerCase();
+            const matchKec =
+                (ownKecId && String(p.kecamatan_id) === ownKecId) ||
+                (ownKecName &&
+                    (p.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName);
+            if (!matchKec) return false;
+        }
+
+        if (
+            role === 'admin_dinas' &&
+            selectedKecamatan !== 'all' &&
+            String(p.kecamatan_id) !== String(selectedKecamatan)
+        ) {
+            return false;
+        }
+
+        if (
+            role !== 'operator_sekolah' &&
+            selectedLembaga !== 'all' &&
+            String(p.lembaga_id) !== String(selectedLembaga)
+        ) {
+            return false;
+        }
+
+        if (
+            selectedJabatan !== 'all' &&
+            (p.jabatan ?? '').toLowerCase() !== selectedJabatan.toLowerCase()
+        ) {
+            return false;
+        }
+
+        if (searchQuery.trim()) {
+            const q = searchQuery.toLowerCase().trim();
+            const matchNama = (p.nama ?? '').toLowerCase().includes(q);
+            const matchNuptk = p.nuptk ? p.nuptk.includes(q) : false;
+            const matchJabatan = (p.jabatan ?? '').toLowerCase().includes(q);
+            const matchAlamat = (p.alamat ?? '').toLowerCase().includes(q);
+            const matchWa = (p.no_whatsapp ?? '').includes(q);
+            return matchNama || matchNuptk || matchJabatan || matchAlamat || matchWa;
+        }
+
+        return true;
+    });
+
+    const totalPages = Math.ceil(filteredPTK.length / itemsPerPage) || 1;
+    const paginatedPTK = filteredPTK.slice(
+        (currentPage - 1) * itemsPerPage,
+        currentPage * itemsPerPage
+    );
+
+    const canModify = role === 'admin_dinas' || role === 'operator_sekolah';
+
+    const handleOpenAdd = () => {
+        setEditingPTK(null);
+        setFormNama('');
+        setFormNuptk('');
+        setFormJabatan('Guru');
+        setFormAlamat('');
+        setFormNoWa('');
+        setFormLembagaId(
+            role === 'operator_sekolah' && effectiveOperatorLembagaId
+                ? String(effectiveOperatorLembagaId)
+                : lembagaList[0]?.id || ''
+        );
+        setFormError('');
+        setIsModalOpen(true);
+    };
+
+    const handleOpenEdit = (item: PTK) => {
+        if (
+            role === 'operator_sekolah' &&
+            String(item.lembaga_id) !== String(effectiveOperatorLembagaId) &&
+            (item.lembaga_nama ?? '').trim().toLowerCase() !==
+            effectiveOperatorSchoolName
+        ) {
+            return;
+        }
+        setEditingPTK(item);
+        setFormNama(item.nama);
+        setFormNuptk(item.nuptk || '');
+        setFormJabatan(
+            item.jabatan === 'Kepala Sekolah' ? 'Kepala Sekolah' : 'Guru'
+        );
+        setFormAlamat(item.alamat);
+        setFormNoWa(item.no_whatsapp);
+        setFormLembagaId(
+            role === 'operator_sekolah' && effectiveOperatorLembagaId
+                ? String(effectiveOperatorLembagaId)
+                : item.lembaga_id
+        );
+        setFormError('');
+        setIsModalOpen(true);
+    };
+
+    const handleSavePTK = (e: React.FormEvent) => {
+        e.preventDefault();
+        setFormError('');
+
+        const targetLembagaId =
+            role === 'operator_sekolah' && effectiveOperatorLembagaId
+                ? String(effectiveOperatorLembagaId)
+                : formLembagaId;
+
+        const cleanWa = formNoWa.replace(/[^0-9]/g, '').trim();
+        const cleanNuptk = formNuptk.replace(/[^0-9]/g, '').trim();
+
+        if (!targetLembagaId) {
+            setFormError('Akun Anda belum terhubung dengan lembaga sekolah.');
+            return;
+        }
+        if (!formNama.trim()) {
+            setFormError('Nama lengkap PTK wajib diisi.');
+            return;
+        }
+        if (cleanNuptk && cleanNuptk.length !== 16) {
+            setFormError('Jika diisi, NUPTK harus berupa 16 digit angka.');
+            return;
+        }
+        if (!formAlamat.trim()) {
+            setFormError('Alamat rumah wajib diisi.');
+            return;
+        }
+        if (!cleanWa || cleanWa.length < 9) {
+            setFormError('Nomor WhatsApp aktif wajib diisi (minimal 9 digit angka).');
+            return;
+        }
+
+        try {
+            AppDataStore.savePTK(
+                {
+                    id: editingPTK ? editingPTK.id : undefined,
+                    nama: formNama.trim(),
+                    nuptk: cleanNuptk || null,
+                    jabatan: formJabatan,
+                    alamat: formAlamat.trim(),
+                    no_whatsapp: cleanWa,
+                    lembaga_id: targetLembagaId,
+                },
+                currentUser
+            );
+
+            setIsModalOpen(false);
+            loadData();
+        } catch (err: any) {
+            setFormError(err.message || 'Gagal menyimpan data PTK.');
+        }
+    };
+
+    const handleDeletePTK = (id: string) => {
+        if (AppDataStore.deletePTK(id, currentUser)) {
+            setDeleteConfirmId(null);
+            loadData();
+        }
+    };
+
+    return (
+        <AppLayout
+            title="Pendidik & Tenaga Kependidikan"
+            subtitle={
+                role === 'operator_sekolah'
+                    ? `Kelola data Kepala Sekolah dan Guru ${ownSchool?.nama || currentUser.lembaga_nama || 'lembaga yang Anda ampu'}`
+                    : role === 'admin_kecamatan'
+                        ? `Data Kepala Sekolah dan Guru di Kecamatan ${currentUser.kecamatan_nama || ''}`
+                        : 'Kelola dan pantau data Kepala Sekolah dan Guru se-Kabupaten Boyolali'
+            }
+            breadcrumbs={[{ label: 'Data PTK' }]}
+        >
+            {/* Top Action Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                <div>
+                    <span className="text-xs font-semibold text-slate-500">
+                        Ditemukan{' '}
+                        <strong className="text-blue-700">{filteredPTK.length}</strong>{' '}
+                        pendidik &amp; tenaga kependidikan
+                    </span>
+                </div>
+
+                {canModify && (
+                    <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={handleOpenAdd}
+                        leftIcon={<Plus className="w-4 h-4" />}
+                    >
+                        Tambah Data PTK
+                    </Button>
+                )}
+            </div>
+
+            {/* Filter Card */}
+            <Card className="mb-6">
+                <CardContent className="p-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Pencarian (Nama / NUPTK / Alamat / WA)
+                            </label>
+                            <div className="relative">
+                                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                                <input
+                                    type="text"
+                                    placeholder="Ketik kata kunci..."
+                                    value={searchQuery}
+                                    onChange={(e) => {
+                                        setSearchQuery(e.target.value);
+                                        setCurrentPage(1);
+                                    }}
+                                    className="w-full pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-1 focus:ring-blue-600 outline-none"
+                                />
+                            </div>
+                        </div>
+
+                        {role === 'admin_dinas' && (
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Kecamatan
+                                </label>
+                                <select
+                                    value={selectedKecamatan}
+                                    onChange={(e) => {
+                                        setSelectedKecamatan(e.target.value);
+                                        setSelectedLembaga('all');
+                                        setCurrentPage(1);
+                                    }}
+                                    className="w-full text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 outline-none"
+                                >
+                                    <option value="all">Semua Kecamatan</option>
+                                    {kecamatanList.map((k) => (
+                                        <option key={k.id} value={k.id}>
+                                            Kec. {k.nama}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
+                        {role !== 'operator_sekolah' && (
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Lembaga
+                                </label>
+                                <select
+                                    value={selectedLembaga}
+                                    onChange={(e) => {
+                                        setSelectedLembaga(e.target.value);
+                                        setCurrentPage(1);
+                                    }}
+                                    className="w-full text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 outline-none truncate"
+                                >
+                                    <option value="all">Semua Lembaga</option>
+                                    {lembagaList
+                                        .filter(
+                                            (l) =>
+                                                selectedKecamatan === 'all' ||
+                                                String(l.kecamatan_id) === String(selectedKecamatan)
+                                        )
+                                        .map((l) => (
+                                            <option key={l.id} value={l.id}>
+                                                {l.nama} ({l.jenjang})
+                                            </option>
+                                        ))}
+                                </select>
+                            </div>
+                        )}
+
+                        <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                Jabatan
+                            </label>
+                            <select
+                                value={selectedJabatan}
+                                onChange={(e) => {
+                                    setSelectedJabatan(e.target.value);
+                                    setCurrentPage(1);
+                                }}
+                                className="w-full text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 outline-none"
+                            >
+                                <option value="all">Semua Jabatan</option>
+                                <option value="Kepala Sekolah">Kepala Sekolah</option>
+                                <option value="Guru">Guru</option>
+                            </select>
+                        </div>
+                    </div>
+                </CardContent>
+            </Card>
+
+            {/* PTK Data Table */}
+            <Card>
+                <CardContent className="p-0 overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                                <th className="py-3 px-4 w-12 text-center">No</th>
+                                <th className="py-3 px-4">Nama &amp; NUPTK</th>
+                                <th className="py-3 px-4">Jabatan</th>
+                                <th className="py-3 px-4">Alamat Rumah</th>
+                                <th className="py-3 px-4">No. WhatsApp Aktif</th>
+                                <th className="py-3 px-4">Lembaga</th>
+                                {canModify && (
+                                    <th className="py-3 px-4 text-center w-24">Aksi</th>
+                                )}
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                            {paginatedPTK.length === 0 ? (
+                                <tr>
+                                    <td
+                                        colSpan={canModify ? 7 : 6}
+                                        className="py-12 text-center text-slate-400"
+                                    >
+                                        <UserCheck className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                                        <p className="font-semibold text-slate-600">
+                                            Tidak ada data PTK
+                                        </p>
+                                        <p className="text-[11px] mt-0.5">
+                                            Coba sesuaikan kata kunci pencarian atau filter yang dipilih.
+                                        </p>
+                                    </td>
+                                </tr>
+                            ) : (
+                                paginatedPTK.map((p, idx) => (
+                                    <tr key={p.id} className="hover:bg-slate-50/80 transition">
+                                        <td className="py-3 px-4 text-center text-slate-400 font-medium">
+                                            {(currentPage - 1) * itemsPerPage + idx + 1}
+                                        </td>
+                                        <td className="py-3 px-4">
+                                            <p className="font-bold text-slate-900">{p.nama}</p>
+                                            <p className="text-[11px] text-slate-500 mt-0.5">
+                                                NUPTK:{' '}
+                                                {p.nuptk ? (
+                                                    <span className="font-mono text-blue-700 font-medium">
+                                                        {p.nuptk}
+                                                    </span>
+                                                ) : (
+                                                    <span className="italic text-slate-400">
+                                                        Opsional / Belum diisi
+                                                    </span>
+                                                )}
+                                            </p>
+                                        </td>
+                                        <td className="py-3 px-4">
+                                            <Badge
+                                                variant={
+                                                    p.jabatan === 'Kepala Sekolah' ? 'info' : 'default'
+                                                }
+                                            >
+                                                {p.jabatan}
+                                            </Badge>
+                                        </td>
+                                        <td className="py-3 px-4 text-slate-700 max-w-xs">
+                                            {p.alamat}
+                                        </td>
+                                        <td className="py-3 px-4">
+                                            <a
+                                                href={formatWaLink(p.no_whatsapp)}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center gap-1.5 font-mono text-emerald-700 hover:underline font-medium"
+                                            >
+                                                <Phone className="w-3.5 h-3.5" />
+                                                {p.no_whatsapp}
+                                            </a>
+                                        </td>
+                                        <td className="py-3 px-4">
+                                            <p className="font-semibold text-slate-900 truncate max-w-[180px]">
+                                                {p.lembaga_nama}
+                                            </p>
+                                            <div className="flex items-center gap-1.5 mt-0.5">
+                                                <JenjangBadge jenjang={toValidJenjang(p.jenjang)} />
+                                                <span className="text-[10px] text-slate-400">
+                                                    Kec. {p.kecamatan_nama}
+                                                </span>
+                                            </div>
+                                        </td>
+                                        {canModify && (
+                                            <td className="py-3 px-4 text-center">
+                                                <div className="flex items-center justify-center gap-1">
+                                                    <button
+                                                        onClick={() => handleOpenEdit(p)}
+                                                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                                                        title="Edit Data"
+                                                    >
+                                                        <Pencil className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setDeleteConfirmId(p.id)}
+                                                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                                                        title="Hapus Data"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        )}
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                </CardContent>
+
+                {totalPages > 1 && (
+                    <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                        <span>
+                            Halaman <strong>{currentPage}</strong> dari{' '}
+                            <strong>{totalPages}</strong>
+                        </span>
+                        <div className="flex items-center gap-1">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={currentPage === 1}
+                                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                            >
+                                Sebelumnya
+                            </Button>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={currentPage === totalPages}
+                                onClick={() =>
+                                    setCurrentPage((p) => Math.min(totalPages, p + 1))
+                                }
+                            >
+                                Selanjutnya
+                            </Button>
+                        </div>
+                    </div>
+                )}
+            </Card>
+
+            {/* Modal Tambah / Edit PTK */}
+            <Modal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                title={
+                    editingPTK
+                        ? 'Ubah Data Pendidik & Tenaga Kependidikan'
+                        : 'Tambah Data Pendidik & Tenaga Kependidikan'
+                }
+                description="Isi data Kepala Sekolah atau Guru secara lengkap dan akurat."
+            >
+                <form onSubmit={handleSavePTK} className="space-y-4 text-xs">
+                    {formError && (
+                        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
+                            {formError}
+                        </div>
+                    )}
+
+                    {role === 'admin_dinas' ? (
+                        <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                                Lembaga Naungan *
+                            </label>
+                            <select
+                                value={formLembagaId}
+                                onChange={(e) => setFormLembagaId(e.target.value)}
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-800 outline-none focus:ring-1 focus:ring-blue-600"
+                            >
+                                {lembagaList.map((l) => (
+                                    <option key={l.id} value={l.id}>
+                                        {l.nama} ({l.jenjang} - Kec. {l.kecamatan_nama})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    ) : (
+                        <div className="p-2.5 bg-blue-50 rounded-lg text-blue-900 border border-blue-100">
+                            <span className="font-bold">Lembaga: </span>
+                            {ownSchool?.nama ||
+                                currentUser.lembaga_nama ||
+                                'Lembaga tidak terdeteksi'}
+                        </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                                Nama Lengkap *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={formNama}
+                                onChange={(e) => setFormNama(e.target.value)}
+                                placeholder="Contoh: Budi Santoso, S.Pd."
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                                NUPTK (Opsional)
+                            </label>
+                            <input
+                                type="text"
+                                maxLength={16}
+                                value={formNuptk}
+                                onChange={(e) =>
+                                    setFormNuptk(e.target.value.replace(/[^0-9]/g, ''))
+                                }
+                                placeholder="Kosongkan jika belum ada"
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                                Jabatan *
+                            </label>
+                            <select
+                                value={formJabatan}
+                                onChange={(e) =>
+                                    setFormJabatan(
+                                        e.target.value === 'Kepala Sekolah'
+                                            ? 'Kepala Sekolah'
+                                            : 'Guru'
+                                    )
+                                }
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-800 outline-none focus:ring-1 focus:ring-blue-600"
+                            >
+                                <option value="Kepala Sekolah">Kepala Sekolah</option>
+                                <option value="Guru">Guru</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                                No. WhatsApp Aktif *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={formNoWa}
+                                onChange={(e) =>
+                                    setFormNoWa(e.target.value.replace(/[^0-9]/g, ''))
+                                }
+                                placeholder="Contoh: 081234567890"
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                            />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                            Alamat Rumah *
+                        </label>
+                        <textarea
+                            required
+                            rows={2}
+                            value={formAlamat}
+                            onChange={(e) => setFormAlamat(e.target.value)}
+                            placeholder="Contoh: Jl. Pandanaran No. 10, RT 01/02, Boyolali"
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
+                        />
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setIsModalOpen(false)}
+                        >
+                            Batal
+                        </Button>
+                        <Button type="submit" variant="primary" size="sm">
+                            Simpan Data PTK
+                        </Button>
+                    </div>
+                </form>
+            </Modal>
+
+            {/* Modal Konfirmasi Hapus */}
+            <Modal
+                isOpen={Boolean(deleteConfirmId)}
+                onClose={() => setDeleteConfirmId(null)}
+                title="Konfirmasi Hapus Data PTK"
+            >
+                <div className="space-y-4 text-xs">
+                    <p className="text-slate-600">
+                        Apakah Anda yakin ingin menghapus data pendidik/tenaga kependidikan ini? Tindakan ini tidak dapat dibatalkan.
+                    </p>
+                    <div className="flex items-center justify-end gap-2 pt-2">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setDeleteConfirmId(null)}
+                        >
+                            Batal
+                        </Button>
+                        <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => deleteConfirmId && handleDeletePTK(deleteConfirmId)}
+                        >
+                            Ya, Hapus Data
+                        </Button>
+                    </div>
+                </div>
+            </Modal>
+        </AppLayout>
+    );
+}
+
+export default function PTKPage() {
+    return (
+        <Suspense
+            fallback={
+                <div className="flex items-center justify-center min-h-[400px] text-xs text-slate-500">
+                    Memuat data pendidik &amp; tenaga kependidikan...
+                </div>
+            }
+        >
+            <PTKContent />
+        </Suspense>
+    );
+}

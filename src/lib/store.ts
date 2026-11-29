@@ -4,6 +4,7 @@ import {
   Kecamatan,
   Lembaga,
   Siswa,
+  PTK,
   UploadLog,
   ActivityLog,
   UserProfile,
@@ -216,6 +217,39 @@ export const INITIAL_SISWA: Siswa[] = [
   },
 ];
 
+export const INITIAL_PTK: PTK[] = [
+  {
+    id: 'ptk-1',
+    nama: 'Hj. Sri Hartatik, S.Pd.',
+    nuptk: '1234567890123456',
+    jabatan: 'Kepala Sekolah',
+    alamat: 'Jl. Merbabu No. 14, Siswodipuran, Boyolali',
+    no_whatsapp: '081226789001',
+    lembaga_id: 'lem-1',
+    lembaga_nama: 'TK Negeri Pembina Boyolali',
+    jenjang: 'TK',
+    kecamatan_id: 'kec-boyolali',
+    kecamatan_nama: 'Boyolali',
+    created_at: '2026-11-20T08:30:00Z',
+    updated_at: '2026-11-20T08:30:00Z',
+  },
+  {
+    id: 'ptk-2',
+    nama: 'Rina Kusuma Wardani, S.Pd.',
+    nuptk: null,
+    jabatan: 'Guru',
+    alamat: 'Dusun Kemiri RT 03/02, Mojosongo, Boyolali',
+    no_whatsapp: '085741122334',
+    lembaga_id: 'lem-2',
+    lembaga_nama: 'KB Permata Hati Mojosongo',
+    jenjang: 'KB',
+    kecamatan_id: 'kec-mojosongo',
+    kecamatan_nama: 'Mojosongo',
+    created_at: '2026-11-21T09:15:00Z',
+    updated_at: '2026-11-21T09:15:00Z',
+  },
+];
+
 export const DEMO_PROFILES: Record<string, UserProfile> = {
   admin: {
     id: 'usr-admin',
@@ -248,6 +282,28 @@ export const DEMO_PROFILES: Record<string, UserProfile> = {
     lembaga_nama: 'TK Negeri Pembina Boyolali',
   },
 };
+
+export function getKecamatanProfiles(): Record<string, UserProfile> {
+  const profiles: Record<string, UserProfile> = {};
+
+  for (const kec of INITIAL_KECAMATAN) {
+    const slug = kec.nama.trim().toLowerCase().replace(/\s+/g, '');
+    const email = `kec.${slug}@boyolali.com`;
+
+    profiles[email] = {
+      id: `usr-${kec.id}`,
+      email,
+      nama: `Petugas Korwil Kec. ${kec.nama}`,
+      role: 'admin_kecamatan',
+      kecamatan_id: kec.id,
+      kecamatan_nama: kec.nama,
+      lembaga_id: null,
+      lembaga_nama: null,
+    };
+  }
+
+  return profiles;
+}
 
 function loadFromStorage<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -611,6 +667,124 @@ export class AppDataStore {
     this.addActivityLog(
       'HAPUS_SISWA',
       `Menghapus peserta didik: ${item.nama} (${item.lembaga_nama})`,
+      user
+    );
+    return true;
+  }
+
+  static getPTKList(filter?: {
+    kecamatan_id?: string;
+    lembaga_id?: string;
+    jabatan?: string;
+    q?: string;
+  }): PTK[] {
+    let list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+
+    if (filter?.kecamatan_id) {
+      list = list.filter((p) => String(p.kecamatan_id) === String(filter.kecamatan_id));
+    }
+    if (filter?.lembaga_id) {
+      list = list.filter((p) => String(p.lembaga_id) === String(filter.lembaga_id));
+    }
+    if (filter?.jabatan && filter.jabatan !== 'all') {
+      list = list.filter(
+        (p) => (p.jabatan ?? '').toLowerCase() === filter.jabatan!.toLowerCase()
+      );
+    }
+    if (filter?.q) {
+      const q = filter.q.toLowerCase().trim();
+      list = list.filter(
+        (p) =>
+          (p.nama ?? '').toLowerCase().includes(q) ||
+          (p.nuptk ? p.nuptk.includes(q) : false) ||
+          (p.jabatan ?? '').toLowerCase().includes(q) ||
+          (p.alamat ?? '').toLowerCase().includes(q) ||
+          (p.no_whatsapp ?? '').includes(q)
+      );
+    }
+
+    return list;
+  }
+
+  static savePTK(data: Partial<PTK>, user: UserProfile): PTK {
+    const list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+    let lem = data.lembaga_id ? this.getLembagaById(String(data.lembaga_id)) : undefined;
+
+    if (!lem && normalizeRole(user.role) === 'operator_sekolah' && user.lembaga_nama) {
+      lem = this.addLembaga({
+        id: data.lembaga_id || user.lembaga_id || undefined,
+        nama: user.lembaga_nama,
+        kecamatan_id: user.kecamatan_id,
+        kecamatan_nama: user.kecamatan_nama,
+      });
+    }
+
+    const cleanWa = (data.no_whatsapp ?? '').replace(/[^0-9]/g, '');
+    const cleanNuptk = (data.nuptk ?? '').replace(/[^0-9]/g, '').trim();
+
+    if (data.id) {
+      const idx = list.findIndex((p) => String(p.id) === String(data.id));
+      if (idx !== -1) {
+        list[idx] = {
+          ...list[idx],
+          nama: (data.nama ?? list[idx].nama).trim(),
+          nuptk: cleanNuptk ? cleanNuptk : null,
+          jabatan: data.jabatan || list[idx].jabatan || 'Guru',
+          alamat: (data.alamat ?? list[idx].alamat).trim(),
+          no_whatsapp: cleanWa || list[idx].no_whatsapp,
+          lembaga_id: lem?.id || data.lembaga_id || list[idx].lembaga_id,
+          lembaga_nama: lem?.nama || data.lembaga_nama || list[idx].lembaga_nama,
+          jenjang: lem?.jenjang || data.jenjang || list[idx].jenjang,
+          kecamatan_id: lem?.kecamatan_id || data.kecamatan_id || list[idx].kecamatan_id,
+          kecamatan_nama: lem?.kecamatan_nama || data.kecamatan_nama || list[idx].kecamatan_nama,
+          updated_at: new Date().toISOString(),
+        };
+        saveToStorage('ptk', list);
+        this.addActivityLog(
+          'UBAH_PTK',
+          `Memperbarui data PTK: ${list[idx].nama} (${list[idx].jabatan})`,
+          user
+        );
+        return list[idx];
+      }
+    }
+
+    const newPTK: PTK = {
+      id: `ptk-${Date.now()}`,
+      nama: (data.nama ?? '').trim(),
+      nuptk: cleanNuptk ? cleanNuptk : null,
+      jabatan: data.jabatan || 'Guru',
+      alamat: (data.alamat ?? '').trim(),
+      no_whatsapp: cleanWa,
+      lembaga_id: lem?.id || data.lembaga_id || '',
+      lembaga_nama: lem?.nama || data.lembaga_nama || '',
+      jenjang: lem?.jenjang || data.jenjang || 'TK',
+      kecamatan_id: lem?.kecamatan_id || user.kecamatan_id || data.kecamatan_id || '',
+      kecamatan_nama: lem?.kecamatan_nama || user.kecamatan_nama || data.kecamatan_nama || '',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    list.unshift(newPTK);
+    saveToStorage('ptk', list);
+    this.addActivityLog(
+      'TAMBAH_PTK',
+      `Menambahkan PTK: ${newPTK.nama} (${newPTK.jabatan})`,
+      user
+    );
+    return newPTK;
+  }
+
+  static deletePTK(id: string, user: UserProfile): boolean {
+    const list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+    const item = list.find((p) => String(p.id) === String(id));
+    if (!item) return false;
+
+    const remaining = list.filter((p) => String(p.id) !== String(id));
+    saveToStorage('ptk', remaining);
+    this.addActivityLog(
+      'HAPUS_PTK',
+      `Menghapus PTK: ${item.nama} (${item.jabatan})`,
       user
     );
     return true;

@@ -42,16 +42,16 @@ export async function GET() {
         const withStatusQuery = await supabaseAdmin
             .from('profiles')
             .select(`
-                id,
-                nama,
-                role,
-                kecamatan_id,
-                lembaga_id,
-                password_status,
-                created_at,
-                kecamatan:kecamatan_id (nama),
-                lembaga:lembaga_id (nama)
-            `)
+        id,
+        nama,
+        role,
+        kecamatan_id,
+        lembaga_id,
+        password_status,
+        created_at,
+        kecamatan:kecamatan_id (nama),
+        lembaga:lembaga_id (nama)
+      `)
             .order('created_at', { ascending: false });
 
         let profileRows: Record<string, unknown>[] = [];
@@ -62,15 +62,15 @@ export async function GET() {
             const fallbackQuery = await supabaseAdmin
                 .from('profiles')
                 .select(`
-                    id,
-                    nama,
-                    role,
-                    kecamatan_id,
-                    lembaga_id,
-                    created_at,
-                    kecamatan:kecamatan_id (nama),
-                    lembaga:lembaga_id (nama)
-                `)
+          id,
+          nama,
+          role,
+          kecamatan_id,
+          lembaga_id,
+          created_at,
+          kecamatan:kecamatan_id (nama),
+          lembaga:lembaga_id (nama)
+        `)
                 .order('created_at', { ascending: false });
 
             if (fallbackQuery.error) {
@@ -265,6 +265,55 @@ export async function PATCH(req: NextRequest) {
             .eq('id', id);
 
         return NextResponse.json({ ok: true, password_status: nextStatus });
+    } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : 'Terjadi kesalahan server.';
+        return NextResponse.json({ error: msg }, { status: 500 });
+    }
+}
+
+export async function DELETE(req: NextRequest) {
+    try {
+        const supabaseAdmin = getAdminClient();
+        if (!supabaseAdmin) {
+            return NextResponse.json(
+                { error: 'SUPABASE_SERVICE_ROLE_KEY belum diatur.' },
+                { status: 500 }
+            );
+        }
+
+        const body = await req.json().catch(() => ({}));
+        let targetId = toValidUuid(body?.id);
+        const cleanEmail =
+            typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+
+        if (!targetId && cleanEmail) {
+            const { data: listRes, error: listErr } =
+                await supabaseAdmin.auth.admin.listUsers({ perPage: 200 });
+            if (listErr) {
+                return NextResponse.json({ error: listErr.message }, { status: 400 });
+            }
+            const matched = (listRes?.users || []).find(
+                (u) => (u.email || '').trim().toLowerCase() === cleanEmail
+            );
+            if (matched?.id) {
+                targetId = matched.id;
+            }
+        }
+
+        if (targetId) {
+            const { error: delAuthErr } =
+                await supabaseAdmin.auth.admin.deleteUser(targetId);
+            if (
+                delAuthErr &&
+                !delAuthErr.message.toLowerCase().includes('not found')
+            ) {
+                return NextResponse.json({ error: delAuthErr.message }, { status: 400 });
+            }
+
+            await supabaseAdmin.from('profiles').delete().eq('id', targetId);
+        }
+
+        return NextResponse.json({ ok: true, id: targetId || null });
     } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : 'Terjadi kesalahan server.';
         return NextResponse.json({ error: msg }, { status: 500 });

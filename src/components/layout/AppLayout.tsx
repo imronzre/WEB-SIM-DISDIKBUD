@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard,
   Users,
+  UserCheck,
   School,
   FileText,
   UserCog,
@@ -269,6 +270,12 @@ export default function AppLayout({
       label: 'Data Siswa',
       href: '/siswa',
       icon: Users,
+      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+    },
+    {
+      label: 'Data PTK',
+      href: '/ptk',
+      icon: UserCheck,
       roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
     {

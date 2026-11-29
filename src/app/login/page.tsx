@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, Mail, ShieldCheck, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { AppDataStore, DEMO_PROFILES } from '@/lib/store';
+import { AppDataStore, DEMO_PROFILES, getKecamatanProfiles } from '@/lib/store';
 import { isSupabaseConfigured, createClient } from '@/lib/supabase/client';
 import { normalizeRole, UserProfile } from '@/lib/types';
 
@@ -43,6 +43,9 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
+      const kecProfiles = getKecamatanProfiles();
+      const matchedKecProfile = kecProfiles[cleanEmail];
+
       if (isSupabaseConfigured()) {
         const supabase = createClient();
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -66,7 +69,11 @@ export default function LoginPage() {
         const localSaved = findLocalManagedUser(cleanEmail);
 
         const resolvedRole = normalizeRole(
-          profile?.role || meta.role || localSaved?.role || 'operator_sekolah'
+          profile?.role ||
+          meta.role ||
+          localSaved?.role ||
+          matchedKecProfile?.role ||
+          'operator_sekolah'
         );
 
         if (resolvedRole !== selectedRole) {
@@ -77,13 +84,29 @@ export default function LoginPage() {
         }
 
         const resolvedNama =
-          profile?.nama || meta.nama || localSaved?.nama || cleanEmail;
+          profile?.nama ||
+          meta.nama ||
+          localSaved?.nama ||
+          matchedKecProfile?.nama ||
+          cleanEmail;
+
         let resolvedKecId: string | null =
-          (profile?.kecamatan_id ?? meta.kecamatan_id ?? localSaved?.kecamatan_id) ?? null;
+          (profile?.kecamatan_id ??
+            meta.kecamatan_id ??
+            localSaved?.kecamatan_id ??
+            matchedKecProfile?.kecamatan_id) ??
+          null;
+
         let resolvedKecNama: string | null =
-          (profile?.kecamatan_nama ?? meta.kecamatan_nama ?? localSaved?.kecamatan_nama) ?? null;
+          (profile?.kecamatan_nama ??
+            meta.kecamatan_nama ??
+            localSaved?.kecamatan_nama ??
+            matchedKecProfile?.kecamatan_nama) ??
+          null;
+
         let resolvedLemId: string | null =
           (profile?.lembaga_id ?? meta.lembaga_id ?? localSaved?.lembaga_id) ?? null;
+
         let resolvedLemNama: string | null =
           (profile?.lembaga_nama ?? meta.lembaga_nama ?? localSaved?.lembaga_nama) ?? null;
 
@@ -115,11 +138,15 @@ export default function LoginPage() {
         return;
       }
 
-      const matchedProfile = Object.values(DEMO_PROFILES).find(
-        (p) =>
-          p.email.toLowerCase() === cleanEmail &&
-          normalizeRole(p.role) === selectedRole
-      );
+      const matchedProfile =
+        Object.values(DEMO_PROFILES).find(
+          (p) =>
+            p.email.toLowerCase() === cleanEmail &&
+            normalizeRole(p.role) === selectedRole
+        ) ||
+        (matchedKecProfile && normalizeRole(matchedKecProfile.role) === selectedRole
+          ? matchedKecProfile
+          : undefined);
 
       if (!matchedProfile) {
         setErrorMsg('Akun tidak ditemukan atau peran tidak sesuai dengan email yang dimasukkan.');

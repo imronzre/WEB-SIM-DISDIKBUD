@@ -19,11 +19,12 @@ import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
-import { AppDataStore } from '@/lib/store';
+import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { UserProfile, Kecamatan, Lembaga, normalizeRole } from '@/lib/types';
 import { formatDateIndo } from '@/lib/utils';
 
 const DEFAULT_PASSWORD = '123456';
+const DELETED_USERS_STORAGE_KEY = 'boyolali_deleted_users';
 
 interface ManagedUser extends UserProfile {
   password?: string;
@@ -90,6 +91,91 @@ const INITIAL_MANAGED_USERS: ManagedUser[] = [
   },
 ];
 
+function getDeletedKeys(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(DELETED_USERS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed
+        .map((item) => String(item || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function addDeletedKeys(keys: string[]): void {
+  if (typeof window === 'undefined') return;
+  const current = getDeletedKeys();
+  for (const k of keys) {
+    const clean = String(k || '').trim().toLowerCase();
+    if (clean) current.add(clean);
+  }
+  localStorage.setItem(DELETED_USERS_STORAGE_KEY, JSON.stringify(Array.from(current)));
+}
+
+function clearDeletedKeys(keys: string[]): void {
+  if (typeof window === 'undefined') return;
+  const current = getDeletedKeys();
+  for (const k of keys) {
+    current.delete(String(k || '').trim().toLowerCase());
+  }
+  localStorage.setItem(DELETED_USERS_STORAGE_KEY, JSON.stringify(Array.from(current)));
+}
+
+function isUserDeleted(user: ManagedUser, deletedSet: Set<string>): boolean {
+  const idKey = String(user.id || '').trim().toLowerCase();
+  const emailKey = String(user.email || '').trim().toLowerCase();
+  return Boolean(
+    (idKey && deletedSet.has(idKey)) || (emailKey && deletedSet.has(emailKey))
+  );
+}
+
+function mergeKecamatanUsers(
+  baseList: ManagedUser[],
+  deletedSet: Set<string>
+): ManagedUser[] {
+  const kecMap = getKecamatanProfiles();
+  const kecUsers: ManagedUser[] = Object.values(kecMap).map((kp) => ({
+    ...kp,
+    password: DEFAULT_PASSWORD,
+    password_status: 'default',
+    created_at: kp.created_at || new Date().toISOString(),
+  }));
+
+  const byEmail = new Map<string, ManagedUser>();
+  for (const item of baseList) {
+    if (item.email && !isUserDeleted(item, deletedSet)) {
+      byEmail.set(item.email.trim().toLowerCase(), item);
+    }
+  }
+
+  for (const ku of kecUsers) {
+    if (isUserDeleted(ku, deletedSet)) continue;
+    const key = ku.email.trim().toLowerCase();
+    const existing = byEmail.get(key);
+    if (existing) {
+      byEmail.set(key, {
+        ...ku,
+        ...existing,
+        role: existing.role || ku.role,
+        kecamatan_id: existing.kecamatan_id ?? ku.kecamatan_id,
+        kecamatan_nama: existing.kecamatan_nama ?? ku.kecamatan_nama,
+        password: existing.password || DEFAULT_PASSWORD,
+        password_status: existing.password_status || 'default',
+      });
+    } else {
+      byEmail.set(key, ku);
+    }
+  }
+
+  return Array.from(byEmail.values());
+}
+
 type CreatableRole = 'admin_kecamatan' | 'operator_sekolah';
 
 export default function PenggunaPage() {
@@ -106,8 +192,10 @@ export default function PenggunaPage() {
   // Modal, Loading & Notifikasi
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [resetTargetUser, setResetTargetUser] = useState<ManagedUser | null>(null);
+  const [deleteTargetUser, setDeleteTargetUser] = useState<ManagedUser | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [alertSuccess, setAlertSuccess] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -121,11 +209,14 @@ export default function PenggunaPage() {
   const [showFormPassword, setShowFormPassword] = useState(false);
   const [formError, setFormError] = useState('');
   const [resetError, setResetError] = useState('');
+  const [deleteError, setDeleteError] = useState('');
 
   const persistUsers = (nextUsers: ManagedUser[]) => {
-    setUsersList(nextUsers);
+    const deletedSet = getDeletedKeys();
+    const cleaned = nextUsers.filter((u) => !isUserDeleted(u, deletedSet));
+    setUsersList(cleaned);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('boyolali_users_list', JSON.stringify(nextUsers));
+      localStorage.setItem('boyolali_users_list', JSON.stringify(cleaned));
     }
   };
 
@@ -140,6 +231,8 @@ export default function PenggunaPage() {
     const lem = AppDataStore.getLembagaList();
     setLembagaList(lem);
 
+    const deletedSet = getDeletedKeys();
+
     let localUsers: ManagedUser[] = INITIAL_MANAGED_USERS;
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('boyolali_users_list');
@@ -152,14 +245,17 @@ export default function PenggunaPage() {
       }
     }
 
-    setUsersList(localUsers);
+    const mergedInitial = mergeKecamatanUsers(localUsers, deletedSet);
+    persistUsers(mergedInitial);
 
     try {
       const res = await fetch('/api/pengguna', { cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
 
       if (res.ok && Array.isArray(data.users) && data.users.length > 0) {
-        const dbUsers: ManagedUser[] = data.users;
+        const dbUsers: ManagedUser[] = (data.users as ManagedUser[]).filter(
+          (d) => !isUserDeleted(d, deletedSet)
+        );
         const dbById = new Map<string, ManagedUser>();
         const dbByEmail = new Map<string, ManagedUser>();
 
@@ -168,7 +264,7 @@ export default function PenggunaPage() {
           if (d.email) dbByEmail.set(d.email.trim().toLowerCase(), d);
         }
 
-        const updatedLocal = localUsers.map((lu) => {
+        const updatedLocal = mergedInitial.map((lu) => {
           const match =
             dbById.get(lu.id) || dbByEmail.get(lu.email.trim().toLowerCase());
           if (!match) return lu;
@@ -202,10 +298,10 @@ export default function PenggunaPage() {
             (!d.email || !existingEmails.has(d.email.trim().toLowerCase()))
         );
 
-        persistUsers([...onlyInDb, ...updatedLocal]);
+        persistUsers(mergeKecamatanUsers([...onlyInDb, ...updatedLocal], deletedSet));
       }
     } catch {
-      // tetap gunakan localUsers jika offline
+      // tetap gunakan mergedInitial jika offline
     }
   };
 
@@ -336,6 +432,8 @@ export default function PenggunaPage() {
         return;
       }
 
+      clearDeletedKeys([cleanEmail, data.id || '']);
+
       const passwordStatus =
         cleanPassword === DEFAULT_PASSWORD ? ('default' as const) : ('changed' as const);
 
@@ -425,16 +523,52 @@ export default function PenggunaPage() {
     }
   };
 
-  const handleDeleteUser = (target: ManagedUser) => {
-    if (normalizeRole(target.role) === 'admin_dinas') return;
-    const updated = usersList.filter((u) => u.id !== target.id);
-    persistUsers(updated);
-    AppDataStore.addActivityLog(
-      'HAPUS_AKUN',
-      `Menghapus akun ${target.nama} (${target.email})`,
-      currentUser
-    );
-    showToast(`Akun ${target.nama} dihapus.`);
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteTargetUser) return;
+    if (normalizeRole(deleteTargetUser.role) === 'admin_dinas') return;
+
+    setDeleteError('');
+    setIsDeleting(true);
+
+    try {
+      const res = await fetch('/api/pengguna', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: deleteTargetUser.id,
+          email: deleteTargetUser.email,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeleteError(data.error || 'Gagal menghapus akun di server.');
+        return;
+      }
+
+      addDeletedKeys([deleteTargetUser.id, deleteTargetUser.email]);
+
+      const updated = usersList.filter(
+        (u) =>
+          u.id !== deleteTargetUser.id &&
+          u.email.trim().toLowerCase() !== deleteTargetUser.email.trim().toLowerCase()
+      );
+      persistUsers(updated);
+
+      AppDataStore.addActivityLog(
+        'HAPUS_AKUN',
+        `Menghapus akun ${deleteTargetUser.nama} (${deleteTargetUser.email})`,
+        currentUser
+      );
+
+      const targetName = deleteTargetUser.nama;
+      setDeleteTargetUser(null);
+      showToast(`Akun ${targetName} berhasil dihapus.`);
+    } catch {
+      setDeleteError('Terjadi kesalahan jaringan saat menghapus akun.');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleCopyCredentials = async (userItem: ManagedUser) => {
@@ -650,7 +784,10 @@ export default function PenggunaPage() {
                           {uRole !== 'admin_dinas' && (
                             <button
                               type="button"
-                              onClick={() => handleDeleteUser(u)}
+                              onClick={() => {
+                                setDeleteError('');
+                                setDeleteTargetUser(u);
+                              }}
                               className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition"
                               title="Hapus Akun"
                             >
@@ -836,6 +973,53 @@ export default function PenggunaPage() {
               leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
             >
               {isResetting ? 'Mereset...' : 'Reset Sandi'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Konfirmasi Hapus Akun */}
+      <Modal
+        isOpen={Boolean(deleteTargetUser)}
+        onClose={() => !isDeleting && setDeleteTargetUser(null)}
+        title="Konfirmasi Hapus Akun"
+      >
+        <div className="space-y-4 text-xs">
+          {deleteError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700">
+              {deleteError}
+            </div>
+          )}
+          <p className="text-slate-600 leading-relaxed">
+            Apakah Anda yakin menghapus akun ini?
+          </p>
+          {deleteTargetUser && (
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-800">
+              <p className="font-bold">{deleteTargetUser.nama}</p>
+              <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                {deleteTargetUser.email}
+              </p>
+            </div>
+          )}
+          <div className="pt-2 flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isDeleting}
+              onClick={() => setDeleteTargetUser(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              disabled={isDeleting}
+              onClick={handleConfirmDeleteUser}
+              leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+            >
+              {isDeleting ? 'Menghapus...' : 'Ya, Hapus Akun'}
             </Button>
           </div>
         </div>

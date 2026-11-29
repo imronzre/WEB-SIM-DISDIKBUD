@@ -10,6 +10,8 @@ export type Jenjang = 'TK' | 'KB' | 'SPS' | 'TPA';
 
 export type StatusLembaga = 'Negeri' | 'Swasta';
 
+export type JabatanPTK = 'Kepala Sekolah' | 'Guru';
+
 export function normalizeRole(role: string): 'admin_dinas' | 'admin_kecamatan' | 'operator_sekolah' {
   if (role === 'admin' || role === 'admin_dinas') return 'admin_dinas';
   if (role === 'kecamatan' || role === 'admin_kecamatan') return 'admin_kecamatan';
@@ -66,6 +68,22 @@ export interface Siswa {
   lembaga_nama?: string;
   jenjang?: Jenjang;
   kecamatan_id?: string;
+  kecamatan_nama?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PTK {
+  id: string;
+  nama: string;
+  nuptk?: string | null;
+  jabatan: JabatanPTK | string;
+  alamat: string;
+  no_whatsapp: string;
+  lembaga_id: string;
+  lembaga_nama?: string;
+  jenjang?: Jenjang | string;
+  kecamatan_id: string;
   kecamatan_nama?: string;
   created_at?: string;
   updated_at?: string;
