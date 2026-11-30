@@ -345,6 +345,39 @@ export default function DashboardPage() {
     });
   };
 
+  const handleDownloadTemplateExcel = () => {
+    const sampleRows = [
+      {
+        NISN: '3190001234',
+        'Nama Lengkap': 'Aisyah Putri Ramadhani',
+        'Jenis Kelamin (L/P)': 'P',
+        'Tempat Lahir': 'Boyolali',
+        'Tanggal Lahir (YYYY-MM-DD)': '2020-05-14',
+        Alamat: 'Dukuh Krajan RT 02 RW 01, Kec. Selo',
+        'Nama Orang Tua / Wali': 'Budi Santoso',
+        'No HP Orang Tua': '081234567890',
+        'Jenjang (KB/TK/SPS/TPA)': ownSchool?.jenjang || 'TK',
+      },
+    ];
+
+    const worksheet = XLSX.utils.json_to_sheet(sampleRows);
+    worksheet['!cols'] = [
+      { wch: 16 },
+      { wch: 28 },
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 26 },
+      { wch: 36 },
+      { wch: 26 },
+      { wch: 18 },
+      { wch: 24 },
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Template Siswa');
+    XLSX.writeFile(workbook, 'Template_Unggah_Data_Siswa_PAUDNI.xlsx');
+  };
+
   const handleExportRekapKecamatanExcel = () => {
     const rows = kecamatanRecapRows.map((r, idx) => ({
       No: idx + 1,
@@ -542,7 +575,18 @@ export default function DashboardPage() {
               Cukup unduh template, isi data siswa (NISN, Nama, Tanggal Lahir, Alamat, Orang Tua), dan unggah secara massal. Sistem akan memvalidasi otomatis dalam hitungan detik.
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              onClick={handleDownloadTemplateExcel}
+              className="bg-white/10 text-white border-white/30 hover:bg-white/20 font-semibold"
+              leftIcon={<Download className="w-4 h-4" />}
+            >
+              Unduh Template
+            </Button>
+
             <Link href="/unggah">
               <Button
                 variant="secondary"
