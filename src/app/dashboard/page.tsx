@@ -354,7 +354,8 @@ export default function DashboardPage() {
         'Tempat Lahir': 'Boyolali',
         'Tanggal Lahir (YYYY-MM-DD)': '2020-05-14',
         Alamat: 'Dukuh Krajan RT 02 RW 01, Kec. Selo',
-        'Nama Orang Tua / Wali': 'Budi Santoso',
+        'Nama Ayah': 'Budi Santoso',
+        'Nama Ibu': 'Siti Aminah',
         'No HP Orang Tua': '081234567890',
         'Jenjang (KB/TK/SPS/TPA)': ownSchool?.jenjang || 'TK',
       },
@@ -368,7 +369,8 @@ export default function DashboardPage() {
       { wch: 18 },
       { wch: 26 },
       { wch: 36 },
-      { wch: 26 },
+      { wch: 24 },
+      { wch: 24 },
       { wch: 18 },
       { wch: 24 },
     ];
@@ -572,7 +574,7 @@ export default function DashboardPage() {
               Unggah Rekap Data Peserta Didik Melalui Excel
             </h3>
             <p className="text-xs text-blue-100/90 max-w-xl mt-1">
-              Cukup unduh template, isi data siswa (NISN, Nama, Tanggal Lahir, Alamat, Orang Tua), dan unggah secara massal. Sistem akan memvalidasi otomatis dalam hitungan detik.
+              Cukup unduh template, isi data siswa (NISN, Nama, Tanggal Lahir, Alamat, Nama Ayah, Nama Ibu), dan unggah secara massal. Sistem akan memvalidasi otomatis dalam hitungan detik.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
