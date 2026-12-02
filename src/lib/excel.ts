@@ -285,7 +285,10 @@ export function generateErrorReport(failedRows: ParsedExcelRow[]): Uint8Array {
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 }
 
-export function exportSiswaToExcel(siswaList: Siswa[]): Uint8Array {
+export function exportSiswaToExcel(
+  siswaList: Siswa[],
+  filterInfo?: { kecamatan?: string; lembaga?: string; jenjang?: string }
+): Uint8Array {
   const wb = XLSX.utils.book_new();
 
   const header = [
@@ -314,7 +317,16 @@ export function exportSiswaToExcel(siswaList: Siswa[]): Uint8Array {
     s.kecamatan_nama || '-',
   ]);
 
-  const ws = XLSX.utils.aoa_to_sheet([header, ...dataRows]);
+  const wsData: any[][] = [];
+  if (filterInfo?.kecamatan || filterInfo?.lembaga || filterInfo?.jenjang) {
+    wsData.push([
+      `Filter: Kecamatan=${filterInfo.kecamatan || 'Semua'} | Lembaga=${filterInfo.lembaga || 'Semua'} | Jenjang=${filterInfo.jenjang || 'Semua'}`,
+    ]);
+    wsData.push([]);
+  }
+  wsData.push(header, ...dataRows);
+
+  const ws = XLSX.utils.aoa_to_sheet(wsData);
   ws['!cols'] = [
     { wch: 6 },
     { wch: 16 },
