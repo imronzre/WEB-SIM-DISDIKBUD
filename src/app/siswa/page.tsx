@@ -14,7 +14,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
+import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge, JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
@@ -129,6 +129,7 @@ function SiswaContent() {
   const [uploadMode, setUploadMode] = useState<'perbarui' | 'ganti_semua'>('perbarui');
   const [parsedRows, setParsedRows] = useState<ParsedExcelRow[]>([]);
   const [isParsingFile, setIsParsingFile] = useState(false);
+  const [isSavingUpload, setIsSavingUpload] = useState(false);
   const [uploadFeedback, setUploadFeedback] = useState('');
 
   // Form Fields
@@ -210,6 +211,7 @@ function SiswaContent() {
       );
 
       setLembagaList(kecLembaga);
+      setUploadTargetLembagaId((prev) => prev || String(kecLembaga[0]?.id || ''));
       setKecamatanList(
         ownKecId
           ? allKecamatan.filter((k) => String(k.id) === ownKecId)
@@ -250,6 +252,7 @@ function SiswaContent() {
         if (targetLembaga) {
           setSelectedKecamatan(String(targetLembaga.kecamatan_id));
           setSelectedLembaga(String(targetLembaga.id));
+          setUploadTargetLembagaId(String(targetLembaga.id));
         }
       } else {
         setSelectedKecamatan(preselectedKecamatan);
@@ -364,8 +367,8 @@ function SiswaContent() {
     if (fileInputRef.current) fileInputRef.current.value = '';
     setUploadTargetLembagaId(
       role === 'operator_sekolah'
-        ? String(effectiveOperatorLembagaId || '')
-        : String(lembagaList[0]?.id || '')
+        ? String(effectiveOperatorLembagaId || lembagaList[0]?.id || '')
+        : String(uploadTargetLembagaId || lembagaList[0]?.id || '')
     );
     setIsUploadModalOpen(true);
   };
@@ -408,41 +411,60 @@ function SiswaContent() {
   };
 
   const handleSaveUploadedSiswa = () => {
+    setUploadFeedback('');
+
     const targetId =
       role === 'operator_sekolah'
-        ? String(effectiveOperatorLembagaId || '')
-        : uploadTargetLembagaId;
+        ? String(
+          effectiveOperatorLembagaId ||
+          lembagaList[0]?.id ||
+          uploadTargetLembagaId ||
+          ''
+        ).trim()
+        : String(uploadTargetLembagaId || lembagaList[0]?.id || '').trim();
 
     if (!targetId) {
-      setUploadFeedback('Lembaga tujuan belum terhubung.');
+      setUploadFeedback(
+        'Lembaga tujuan belum terhubung. Silakan pilih lembaga terlebih dahulu.'
+      );
       return;
     }
 
     const validRows = parsedRows.filter((r) => r.isValid);
     const invalidCount = parsedRows.filter((r) => !r.isValid).length;
+
     if (validRows.length === 0) {
-      setUploadFeedback('Tidak ada baris valid untuk disimpan.');
+      setUploadFeedback('Tidak ada baris data valid untuk disimpan.');
       return;
     }
 
+    setIsSavingUpload(true);
     try {
       const res = AppDataStore.bulkUpsertSiswa(
         validRows,
         invalidCount,
         targetId,
         uploadMode,
-        uploadFileName || 'data_siswa.xlsx',
+        uploadFileName || 'Data_Uji_Siswa_PAUDNI_Boyolali.xlsx',
         currentUser
       );
+
       setIsUploadModalOpen(false);
       setParsedRows([]);
       setUploadFileName('');
+      setUploadFeedback('');
+      setCurrentPage(1);
       loadData();
+
       alert(
         `Berhasil menyimpan ${res.successCount} data siswa (${res.insertedCount} baru, ${res.updatedCount} diperbarui).`
       );
     } catch (err: any) {
-      setUploadFeedback(err.message || 'Gagal menyimpan data Excel siswa.');
+      setUploadFeedback(
+        err?.message || 'Gagal menyimpan data Excel siswa.'
+      );
+    } finally {
+      setIsSavingUpload(false);
     }
   };
 
@@ -911,7 +933,7 @@ function SiswaContent() {
             </div>
           )}
 
-          {role === 'admin_dinas' && (
+          {role !== 'operator_sekolah' ? (
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 Lembaga Tujuan *
@@ -927,6 +949,14 @@ function SiswaContent() {
                   </option>
                 ))}
               </select>
+            </div>
+          ) : (
+            <div className="p-2.5 bg-blue-50 rounded-lg text-blue-900 border border-blue-100">
+              <span className="font-bold">Lembaga Tujuan: </span>
+              {ownSchool?.nama ||
+                currentUser.lembaga_nama ||
+                lembagaList[0]?.nama ||
+                'Lembaga tidak terdeteksi'}
             </div>
           )}
 
@@ -1065,10 +1095,12 @@ function SiswaContent() {
               type="button"
               variant="primary"
               size="sm"
-              disabled={validUploadCount === 0}
+              disabled={validUploadCount === 0 || isParsingFile || isSavingUpload}
               onClick={handleSaveUploadedSiswa}
             >
-              Simpan {validUploadCount} Data Valid
+              {isSavingUpload
+                ? 'Menyimpan...'
+                : `Simpan ${validUploadCount} Data Valid`}
             </Button>
           </div>
         </div>

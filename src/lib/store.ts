@@ -798,10 +798,13 @@ export class AppDataStore {
     fileName: string,
     user: UserProfile
   ): { successCount: number; updatedCount: number; insertedCount: number } {
-    let list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
-    let lem = this.getLembagaById(lembagaId);
+    if (!Array.isArray(validRows) || validRows.length === 0) {
+      throw new Error('Tidak ada baris siswa valid untuk disimpan');
+    }
 
-    // Jika akun operator sekolah baru dan lembaganya belum tercatat di store, buat otomatis sesuai kecamatan akun
+    let list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
+    let lem = lembagaId ? this.getLembagaById(String(lembagaId)) : undefined;
+
     if (!lem && user.lembaga_nama) {
       lem = this.addLembaga({
         id: lembagaId || user.lembaga_id || undefined,
@@ -811,11 +814,14 @@ export class AppDataStore {
       });
     }
 
-    if (!lem) throw new Error('Lembaga tidak ditemukan');
+    if (!lem) {
+      throw new Error('Lembaga tujuan tidak ditemukan. Silakan pilih lembaga terlebih dahulu.');
+    }
 
     const effectiveLembagaId = String(lem.id);
     const effectiveKecamatanId = String(lem.kecamatan_id || user.kecamatan_id || '');
     const effectiveKecamatanNama = lem.kecamatan_nama || user.kecamatan_nama || '';
+    const nowIso = new Date().toISOString();
 
     let insertedCount = 0;
     let updatedCount = 0;
@@ -824,54 +830,61 @@ export class AppDataStore {
       list = list.filter((s) => String(s.lembaga_id) !== effectiveLembagaId);
     }
 
-    validRows.forEach((row) => {
+    validRows.forEach((row, index) => {
+      const cleanNisn = row.nisn ? String(row.nisn).replace(/[^0-9]/g, '').trim() : '';
+      const cleanNama = String(row.nama || '').trim();
+      const cleanTgl = String(row.tanggal_lahir || '').trim();
+      const cleanAlamat = String(row.alamat || '').trim();
+      const cleanAyah = String(row.nama_ayah || '').trim();
+      const cleanIbu = String(row.nama_ibu || '').trim();
+
       let existingIdx = -1;
-      if (row.nisn) {
+      if (cleanNisn) {
         existingIdx = list.findIndex(
-          (s) => String(s.lembaga_id) === effectiveLembagaId && s.nisn === row.nisn
+          (s) => String(s.lembaga_id) === effectiveLembagaId && s.nisn === cleanNisn
         );
       } else {
         existingIdx = list.findIndex(
           (s) =>
             String(s.lembaga_id) === effectiveLembagaId &&
-            s.nama.toLowerCase().trim() === row.nama.toLowerCase().trim() &&
-            s.tanggal_lahir === row.tanggal_lahir
+            s.nama.toLowerCase().trim() === cleanNama.toLowerCase() &&
+            s.tanggal_lahir === cleanTgl
         );
       }
 
       if (existingIdx !== -1 && mode !== 'ganti_semua') {
         list[existingIdx] = {
           ...list[existingIdx],
-          nisn: row.nisn || null,
-          nama: row.nama,
-          tanggal_lahir: row.tanggal_lahir,
-          alamat: row.alamat,
-          nama_ayah: row.nama_ayah,
-          nama_ibu: row.nama_ibu,
+          nisn: cleanNisn || null,
+          nama: cleanNama,
+          tanggal_lahir: cleanTgl,
+          alamat: cleanAlamat,
+          nama_ayah: cleanAyah,
+          nama_ibu: cleanIbu,
           lembaga_id: effectiveLembagaId,
           lembaga_nama: lem!.nama,
           jenjang: lem!.jenjang,
           kecamatan_id: effectiveKecamatanId,
           kecamatan_nama: effectiveKecamatanNama,
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         };
         updatedCount++;
       } else {
-        list.push({
-          id: `sis-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
-          nisn: row.nisn || null,
-          nama: row.nama,
-          tanggal_lahir: row.tanggal_lahir,
-          alamat: row.alamat,
-          nama_ayah: row.nama_ayah,
-          nama_ibu: row.nama_ibu,
+        list.unshift({
+          id: `sis-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+          nisn: cleanNisn || null,
+          nama: cleanNama,
+          tanggal_lahir: cleanTgl,
+          alamat: cleanAlamat,
+          nama_ayah: cleanAyah,
+          nama_ibu: cleanIbu,
           lembaga_id: effectiveLembagaId,
           lembaga_nama: lem!.nama,
           jenjang: lem!.jenjang,
           kecamatan_id: effectiveKecamatanId,
           kecamatan_nama: effectiveKecamatanNama,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          created_at: nowIso,
+          updated_at: nowIso,
         });
         insertedCount++;
       }
@@ -882,7 +895,12 @@ export class AppDataStore {
     const lemList = loadFromStorage<Lembaga[]>('lembaga', INITIAL_LEMBAGA);
     const targetLemIdx = lemList.findIndex((l) => String(l.id) === effectiveLembagaId);
     if (targetLemIdx !== -1) {
-      lemList[targetLemIdx].last_upload = new Date().toISOString();
+      lemList[targetLemIdx] = {
+        ...lemList[targetLemIdx],
+        last_upload: nowIso,
+        total_siswa: list.filter((s) => String(s.lembaga_id) === effectiveLembagaId).length,
+        updated_at: nowIso,
+      };
       saveToStorage('lembaga', lemList);
     }
 
@@ -897,7 +915,7 @@ export class AppDataStore {
       mode,
       baris_berhasil: validRows.length,
       baris_gagal: invalidCount,
-      created_at: new Date().toISOString(),
+      created_at: nowIso,
     };
     uploadLogs.unshift(newUploadLog);
     saveToStorage('upload_logs', uploadLogs);
