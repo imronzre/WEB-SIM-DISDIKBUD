@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
     UserCheck,
@@ -9,6 +9,10 @@ import {
     Pencil,
     Trash2,
     Phone,
+    Download,
+    UploadCloud,
+    CheckCircle2,
+    AlertCircle,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -24,6 +28,13 @@ import {
     Jenjang,
     normalizeRole,
 } from '@/lib/types';
+import {
+    generatePTKTemplate,
+    parseAndValidatePTKExcel,
+    generatePTKErrorReport,
+    exportPTKToExcel,
+    ParsedPTKExcelRow,
+} from '@/lib/excel';
 
 function toValidJenjang(val?: string | null): Jenjang {
     const upper = (val ?? '').toUpperCase();
@@ -120,10 +131,19 @@ function PTKContent() {
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 8;
 
-    // Modal State
+    // Modal Tambah/Edit & Hapus
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingPTK, setEditingPTK] = useState<PTK | null>(null);
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+    // Modal Unggah Excel PTK
+    const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const [uploadFileName, setUploadFileName] = useState('');
+    const [uploadTargetLembagaId, setUploadTargetLembagaId] = useState('');
+    const [parsedPtkRows, setParsedPtkRows] = useState<ParsedPTKExcelRow[]>([]);
+    const [isParsingFile, setIsParsingFile] = useState(false);
+    const [uploadFeedback, setUploadFeedback] = useState('');
 
     // Form Fields
     const [formNama, setFormNama] = useState('');
@@ -188,6 +208,7 @@ function PTKContent() {
                     : '';
 
             setLembagaList(ownLembaga);
+            setUploadTargetLembagaId(ownLembagaId);
             setKecamatanList(
                 ownKecId
                     ? allKecamatan.filter((k) => String(k.id) === ownKecId)
@@ -247,6 +268,9 @@ function PTKContent() {
             setLembagaList(allLembaga);
             setKecamatanList(allKecamatan);
             setPtkList(allPTK);
+            if (allLembaga.length > 0) {
+                setUploadTargetLembagaId((prev) => prev || String(allLembaga[0].id));
+            }
 
             if (preselectedLembaga !== 'all') {
                 const targetLembaga = allLembaga.find(
@@ -351,6 +375,126 @@ function PTKContent() {
 
     const canModify = role === 'admin_dinas' || role === 'operator_sekolah';
 
+    const handleDownloadTemplate = () => {
+        const bytes = generatePTKTemplate();
+        const blob = new Blob([bytes as unknown as BlobPart], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'Template_Data_PTK_PAUDNI_Boyolali.xlsx';
+        a.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const handleExportExcel = () => {
+        const bytes = exportPTKToExcel(filteredPTK);
+        const blob = new Blob([bytes as unknown as BlobPart], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Data_PTK_PAUDNI_Boyolali_${new Date().toISOString().slice(0, 10)}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const handleOpenUploadModal = () => {
+        setUploadFeedback('');
+        setParsedPtkRows([]);
+        setUploadFileName('');
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        setUploadTargetLembagaId(
+            role === 'operator_sekolah'
+                ? String(effectiveOperatorLembagaId || '')
+                : String(lembagaList[0]?.id || '')
+        );
+        setIsUploadModalOpen(true);
+    };
+
+    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setUploadFeedback('');
+        setUploadFileName(file.name);
+        setIsParsingFile(true);
+
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            try {
+                const buffer = ev.target?.result as ArrayBuffer;
+                const res = parseAndValidatePTKExcel(buffer);
+                setParsedPtkRows(res.rows);
+            } catch (err: any) {
+                setUploadFeedback(`Gagal membaca file Excel: ${err.message}`);
+            } finally {
+                setIsParsingFile(false);
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    };
+
+    const handleDownloadUploadErrors = () => {
+        const failed = parsedPtkRows.filter((r) => !r.isValid);
+        if (failed.length === 0) return;
+        const bytes = generatePTKErrorReport(failed);
+        const blob = new Blob([bytes as unknown as BlobPart], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Laporan_Error_PTK_${new Date().toISOString().slice(0, 10)}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const handleSaveUploadedPTK = () => {
+        const targetId =
+            role === 'operator_sekolah'
+                ? String(effectiveOperatorLembagaId || '')
+                : uploadTargetLembagaId;
+
+        if (!targetId) {
+            setUploadFeedback('Lembaga tujuan belum terhubung.');
+            return;
+        }
+
+        const validRows = parsedPtkRows.filter((r) => r.isValid);
+        if (validRows.length === 0) {
+            setUploadFeedback('Tidak ada baris PTK valid untuk disimpan.');
+            return;
+        }
+
+        try {
+            let savedCount = 0;
+            for (const row of validRows) {
+                AppDataStore.savePTK(
+                    {
+                        nama: row.nama,
+                        nuptk: row.nuptk || null,
+                        jabatan: row.jabatan,
+                        alamat: row.alamat,
+                        no_whatsapp: row.no_whatsapp,
+                        lembaga_id: targetId,
+                    },
+                    currentUser
+                );
+                savedCount += 1;
+            }
+
+            setIsUploadModalOpen(false);
+            setParsedPtkRows([]);
+            setUploadFileName('');
+            loadData();
+            alert(`Berhasil menyimpan ${savedCount} data PTK.`);
+        } catch (err: any) {
+            setUploadFeedback(err.message || 'Gagal menyimpan data Excel PTK.');
+        }
+    };
+
     const handleOpenAdd = () => {
         setEditingPTK(null);
         setFormNama('');
@@ -422,7 +566,9 @@ function PTKContent() {
             return;
         }
         if (!cleanWa || cleanWa.length < 9) {
-            setFormError('Nomor WhatsApp aktif wajib diisi (minimal 9 digit angka).');
+            setFormError(
+                'Nomor WhatsApp aktif wajib diisi (minimal 9 digit angka).'
+            );
             return;
         }
 
@@ -454,6 +600,9 @@ function PTKContent() {
         }
     };
 
+    const validUploadCount = parsedPtkRows.filter((r) => r.isValid).length;
+    const invalidUploadCount = parsedPtkRows.filter((r) => !r.isValid).length;
+
     return (
         <AppLayout
             title="Pendidik & Tenaga Kependidikan"
@@ -476,16 +625,45 @@ function PTKContent() {
                     </span>
                 </div>
 
-                {canModify && (
+                <div className="flex flex-wrap items-center gap-2">
                     <Button
-                        variant="primary"
+                        variant="outline"
                         size="sm"
-                        onClick={handleOpenAdd}
-                        leftIcon={<Plus className="w-4 h-4" />}
+                        onClick={handleExportExcel}
+                        leftIcon={<Download className="w-4 h-4" />}
                     >
-                        Tambah Data PTK
+                        Ekspor Excel
                     </Button>
-                )}
+
+                    {canModify && (
+                        <>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleDownloadTemplate}
+                                leftIcon={<Download className="w-4 h-4" />}
+                            >
+                                Unduh Template
+                            </Button>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleOpenUploadModal}
+                                leftIcon={<UploadCloud className="w-4 h-4" />}
+                            >
+                                Unggah Excel
+                            </Button>
+                            <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={handleOpenAdd}
+                                leftIcon={<Plus className="w-4 h-4" />}
+                            >
+                                Tambah Data PTK
+                            </Button>
+                        </>
+                    )}
+                </div>
             </div>
 
             {/* Filter Card */}
@@ -730,7 +908,147 @@ function PTKContent() {
                 )}
             </Card>
 
-            {/* Modal Tambah / Edit PTK */}
+            {/* Modal Unggah Excel PTK */}
+            <Modal
+                isOpen={isUploadModalOpen}
+                onClose={() => setIsUploadModalOpen(false)}
+                title="Unggah Data PTK via Excel"
+                description="Gunakan template PTK dengan kolom Nama Lengkap, NUPTK, Jabatan, Alamat Rumah, dan No. WhatsApp."
+            >
+                <div className="space-y-4 text-xs">
+                    {uploadFeedback && (
+                        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{uploadFeedback}</span>
+                        </div>
+                    )}
+
+                    {role === 'admin_dinas' && (
+                        <div>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                                Lembaga Tujuan *
+                            </label>
+                            <select
+                                value={uploadTargetLembagaId}
+                                onChange={(e) => setUploadTargetLembagaId(e.target.value)}
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-800 outline-none focus:ring-1 focus:ring-blue-600"
+                            >
+                                {lembagaList.map((l) => (
+                                    <option key={l.id} value={l.id}>
+                                        {l.nama} ({l.jenjang} - Kec. {l.kecamatan_nama})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+
+                    <div
+                        onClick={() => fileInputRef.current?.click()}
+                        className="border-2 border-dashed border-slate-300 hover:border-blue-600 rounded-xl p-5 text-center cursor-pointer bg-slate-50/60"
+                    >
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept=".xlsx,.xls,.csv"
+                            onChange={handleFileSelect}
+                            className="hidden"
+                        />
+                        <UploadCloud className="w-7 h-7 mx-auto text-blue-600 mb-1.5" />
+                        <p className="font-bold text-slate-800">
+                            {isParsingFile
+                                ? 'Memvalidasi file PTK...'
+                                : uploadFileName || 'Klik untuk memilih file Excel PTK (.xlsx / .csv)'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                            Belum punya formatnya? Klik tombol <strong>Unduh Template</strong> di toolbar.
+                        </p>
+                    </div>
+
+                    {parsedPtkRows.length > 0 && (
+                        <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                                <div className="flex items-center gap-2">
+                                    <Badge variant="success">{validUploadCount} Valid</Badge>
+                                    <Badge variant="danger">{invalidUploadCount} Error</Badge>
+                                </div>
+                                {invalidUploadCount > 0 && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={handleDownloadUploadErrors}
+                                        leftIcon={<Download className="w-3.5 h-3.5" />}
+                                    >
+                                        Unduh Error
+                                    </Button>
+                                )}
+                            </div>
+
+                            <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg">
+                                <table className="w-full text-left border-collapse text-[11px]">
+                                    <thead className="bg-slate-100 sticky top-0">
+                                        <tr>
+                                            <th className="py-2 px-2">Baris</th>
+                                            <th className="py-2 px-2">Status</th>
+                                            <th className="py-2 px-2">Nama</th>
+                                            <th className="py-2 px-2">Jabatan</th>
+                                            <th className="py-2 px-2">Keterangan</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {parsedPtkRows.map((r) => (
+                                            <tr
+                                                key={r.rowNumber}
+                                                className={r.isValid ? '' : 'bg-rose-50/50'}
+                                            >
+                                                <td className="py-1.5 px-2 font-mono">{r.rowNumber}</td>
+                                                <td className="py-1.5 px-2">
+                                                    {r.isValid ? (
+                                                        <span className="text-emerald-700 font-semibold inline-flex items-center gap-1">
+                                                            <CheckCircle2 className="w-3 h-3" /> Valid
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-rose-700 font-semibold">
+                                                            Error
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="py-1.5 px-2 font-medium">{r.nama || '-'}</td>
+                                                <td className="py-1.5 px-2">{r.jabatan}</td>
+                                                <td className="py-1.5 px-2 text-rose-700">
+                                                    {r.errors.join('; ') || '-'}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setIsUploadModalOpen(false)}
+                        >
+                            Batal
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            disabled={validUploadCount === 0}
+                            onClick={handleSaveUploadedPTK}
+                        >
+                            Simpan {validUploadCount} Data Valid
+                        </Button>
+                    </div>
+                </div>
+            </Modal>
+
+            {/* Modal Form Tambah / Edit PTK */}
             <Modal
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
@@ -882,7 +1200,8 @@ function PTKContent() {
             >
                 <div className="space-y-4 text-xs">
                     <p className="text-slate-600">
-                        Apakah Anda yakin ingin menghapus data pendidik/tenaga kependidikan ini? Tindakan ini tidak dapat dibatalkan.
+                        Apakah Anda yakin ingin menghapus data pendidik/tenaga kependidikan
+                        ini? Tindakan ini tidak dapat dibatalkan.
                     </p>
                     <div className="flex items-center justify-end gap-2 pt-2">
                         <Button

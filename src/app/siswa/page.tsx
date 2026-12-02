@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Users,
@@ -9,11 +9,14 @@ import {
   Pencil,
   Trash2,
   Download,
+  UploadCloud,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
-import { Card, CardContent } from '@/components/ui/Card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { JenjangBadge } from '@/components/ui/Badge';
+import { Badge, JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { AppDataStore } from '@/lib/store';
 import {
@@ -21,10 +24,16 @@ import {
   Lembaga,
   Kecamatan,
   UserProfile,
+  ParsedExcelRow,
   normalizeRole,
 } from '@/lib/types';
 import { formatDateIndo, calculateAge } from '@/lib/utils';
-import { exportSiswaToExcel } from '@/lib/excel';
+import {
+  exportSiswaToExcel,
+  generateStudentTemplate,
+  parseAndValidateExcel,
+  generateErrorReport,
+} from '@/lib/excel';
 
 const VALID_JENJANG = ['TK', 'KB', 'SPS', 'TPA'];
 
@@ -107,10 +116,20 @@ function SiswaContent() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 8;
 
-  // Modal State
+  // Modal Tambah/Edit & Hapus
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSiswa, setEditingSiswa] = useState<Siswa | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+  // Modal Unggah Excel Siswa
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadFileName, setUploadFileName] = useState('');
+  const [uploadTargetLembagaId, setUploadTargetLembagaId] = useState('');
+  const [uploadMode, setUploadMode] = useState<'perbarui' | 'ganti_semua'>('perbarui');
+  const [parsedRows, setParsedRows] = useState<ParsedExcelRow[]>([]);
+  const [isParsingFile, setIsParsingFile] = useState(false);
+  const [uploadFeedback, setUploadFeedback] = useState('');
 
   // Form Fields
   const [formNisn, setFormNisn] = useState('');
@@ -163,6 +182,8 @@ function SiswaContent() {
       }
 
       setCurrentUser(user);
+      setLembagaList(resolvedSchool ? [resolvedSchool] : []);
+      setUploadTargetLembagaId(ownLembagaId);
 
       setSiswaList(
         allSiswa.filter(
@@ -218,6 +239,9 @@ function SiswaContent() {
       setLembagaList(allLembaga);
       setKecamatanList(allKecamatan);
       setSiswaList(allSiswa);
+      if (allLembaga.length > 0) {
+        setUploadTargetLembagaId((prev) => prev || String(allLembaga[0].id));
+      }
 
       if (preselectedLembaga !== 'all') {
         const targetLembaga = allLembaga.find(
@@ -252,7 +276,6 @@ function SiswaContent() {
     .trim()
     .toLowerCase();
 
-  // Filter Logic (lapis kedua di UI)
   const filteredSiswa = siswaList.filter((s) => {
     if (role === 'operator_sekolah') {
       const matchId =
@@ -315,14 +338,114 @@ function SiswaContent() {
     return true;
   });
 
-  // Pagination calculation
   const totalPages = Math.ceil(filteredSiswa.length / itemsPerPage) || 1;
   const paginatedSiswa = filteredSiswa.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
   );
 
-  // Open Modal Tambah
+  const handleDownloadTemplate = () => {
+    const bytes = generateStudentTemplate();
+    const blob = new Blob([bytes as unknown as BlobPart], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Template_Data_Siswa_PAUDNI_Boyolali.xlsx';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleOpenUploadModal = () => {
+    setUploadFeedback('');
+    setParsedRows([]);
+    setUploadFileName('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    setUploadTargetLembagaId(
+      role === 'operator_sekolah'
+        ? String(effectiveOperatorLembagaId || '')
+        : String(lembagaList[0]?.id || '')
+    );
+    setIsUploadModalOpen(true);
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadFeedback('');
+    setUploadFileName(file.name);
+    setIsParsingFile(true);
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const buffer = ev.target?.result as ArrayBuffer;
+        const res = parseAndValidateExcel(buffer);
+        setParsedRows(res.rows);
+      } catch (err: any) {
+        setUploadFeedback(`Gagal membaca file Excel: ${err.message}`);
+      } finally {
+        setIsParsingFile(false);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  const handleDownloadUploadErrors = () => {
+    const failed = parsedRows.filter((r) => !r.isValid);
+    if (failed.length === 0) return;
+    const bytes = generateErrorReport(failed);
+    const blob = new Blob([bytes as unknown as BlobPart], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Laporan_Error_Siswa_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveUploadedSiswa = () => {
+    const targetId =
+      role === 'operator_sekolah'
+        ? String(effectiveOperatorLembagaId || '')
+        : uploadTargetLembagaId;
+
+    if (!targetId) {
+      setUploadFeedback('Lembaga tujuan belum terhubung.');
+      return;
+    }
+
+    const validRows = parsedRows.filter((r) => r.isValid);
+    const invalidCount = parsedRows.filter((r) => !r.isValid).length;
+    if (validRows.length === 0) {
+      setUploadFeedback('Tidak ada baris valid untuk disimpan.');
+      return;
+    }
+
+    try {
+      const res = AppDataStore.bulkUpsertSiswa(
+        validRows,
+        invalidCount,
+        targetId,
+        uploadMode,
+        uploadFileName || 'data_siswa.xlsx',
+        currentUser
+      );
+      setIsUploadModalOpen(false);
+      setParsedRows([]);
+      setUploadFileName('');
+      loadData();
+      alert(
+        `Berhasil menyimpan ${res.successCount} data siswa (${res.insertedCount} baru, ${res.updatedCount} diperbarui).`
+      );
+    } catch (err: any) {
+      setUploadFeedback(err.message || 'Gagal menyimpan data Excel siswa.');
+    }
+  };
+
   const handleOpenAdd = () => {
     setEditingSiswa(null);
     setFormNisn('');
@@ -340,7 +463,6 @@ function SiswaContent() {
     setIsModalOpen(true);
   };
 
-  // Open Modal Edit
   const handleOpenEdit = (s: Siswa) => {
     if (
       role === 'operator_sekolah' &&
@@ -366,7 +488,6 @@ function SiswaContent() {
     setIsModalOpen(true);
   };
 
-  // Save Siswa
   const handleSaveSiswa = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -423,7 +544,6 @@ function SiswaContent() {
     }
   };
 
-  // Delete Siswa
   const handleDeleteSiswa = (id: string) => {
     const targetSiswa = siswaList.find((item) => item.id === id);
     if (
@@ -443,7 +563,6 @@ function SiswaContent() {
     }
   };
 
-  // Export to Excel
   const handleExportExcel = () => {
     const bytes = exportSiswaToExcel(filteredSiswa);
     const blob = new Blob([bytes as unknown as BlobPart], {
@@ -458,6 +577,8 @@ function SiswaContent() {
   };
 
   const canModify = role === 'admin_dinas' || role === 'operator_sekolah';
+  const validUploadCount = parsedRows.filter((r) => r.isValid).length;
+  const invalidUploadCount = parsedRows.filter((r) => !r.isValid).length;
 
   return (
     <AppLayout
@@ -471,18 +592,21 @@ function SiswaContent() {
       }
       breadcrumbs={[{ label: 'Data Siswa' }]}
     >
-      {/* Action Bar & Quick Stats */}
+      {/* Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <span className="text-xs font-semibold text-slate-500">
-            Ditemukan <strong className="text-blue-700">{filteredSiswa.length}</strong> peserta didik
-            {role === 'operator_sekolah' && (ownSchool?.nama || currentUser.lembaga_nama)
+            Ditemukan{' '}
+            <strong className="text-blue-700">{filteredSiswa.length}</strong>{' '}
+            peserta didik
+            {role === 'operator_sekolah' &&
+              (ownSchool?.nama || currentUser.lembaga_nama)
               ? ` di ${ownSchool?.nama || currentUser.lembaga_nama}`
               : ''}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -493,14 +617,32 @@ function SiswaContent() {
           </Button>
 
           {canModify && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleOpenAdd}
-              leftIcon={<Plus className="w-4 h-4" />}
-            >
-              Tambah Siswa Manual
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleDownloadTemplate}
+                leftIcon={<Download className="w-4 h-4" />}
+              >
+                Unduh Template
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleOpenUploadModal}
+                leftIcon={<UploadCloud className="w-4 h-4" />}
+              >
+                Unggah Excel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleOpenAdd}
+                leftIcon={<Plus className="w-4 h-4" />}
+              >
+                Tambah Siswa Manual
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -509,8 +651,11 @@ function SiswaContent() {
       <Card className="mb-6">
         <CardContent className="p-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {/* Search */}
-            <div className={role === 'operator_sekolah' ? 'sm:col-span-2 lg:col-span-3' : ''}>
+            <div
+              className={
+                role === 'operator_sekolah' ? 'sm:col-span-2 lg:col-span-3' : ''
+              }
+            >
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Pencarian (Nama / NISN / Alamat)
               </label>
@@ -529,7 +674,6 @@ function SiswaContent() {
               </div>
             </div>
 
-            {/* Filter Kecamatan (Admin Dinas Only) */}
             {role === 'admin_dinas' && (
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -554,7 +698,6 @@ function SiswaContent() {
               </div>
             )}
 
-            {/* Filter Lembaga (Admin Dinas & Admin Kecamatan) */}
             {role !== 'operator_sekolah' && (
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -584,7 +727,6 @@ function SiswaContent() {
               </div>
             )}
 
-            {/* Filter Jenjang */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Jenjang
@@ -620,7 +762,9 @@ function SiswaContent() {
                 <th className="py-3 px-4">Alamat Tempat Tinggal</th>
                 <th className="py-3 px-4">Orang Tua (Ayah / Ibu)</th>
                 <th className="py-3 px-4">Lembaga &amp; Jenjang</th>
-                {canModify && <th className="py-3 px-4 text-center w-24">Aksi</th>}
+                {canModify && (
+                  <th className="py-3 px-4 text-center w-24">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -631,7 +775,9 @@ function SiswaContent() {
                     className="py-12 text-center text-slate-400"
                   >
                     <Users className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                    <p className="font-semibold text-slate-600">Tidak ada data peserta didik</p>
+                    <p className="font-semibold text-slate-600">
+                      Tidak ada data peserta didik
+                    </p>
                     <p className="text-[11px] mt-0.5">
                       Coba sesuaikan kata kunci pencarian atau filter yang dipilih.
                     </p>
@@ -654,7 +800,9 @@ function SiswaContent() {
                               {s.nisn}
                             </span>
                           ) : (
-                            <span className="italic text-slate-400">Belum memiliki NISN</span>
+                            <span className="italic text-slate-400">
+                              Belum memiliki NISN
+                            </span>
                           )}
                         </p>
                       </td>
@@ -672,8 +820,12 @@ function SiswaContent() {
                         {s.alamat}
                       </td>
                       <td className="py-3 px-4">
-                        <p className="text-slate-800 font-medium">Ayah: {s.nama_ayah}</p>
-                        <p className="text-slate-500 text-[11px]">Ibu: {s.nama_ibu}</p>
+                        <p className="text-slate-800 font-medium">
+                          Ayah: {s.nama_ayah}
+                        </p>
+                        <p className="text-slate-500 text-[11px]">
+                          Ibu: {s.nama_ibu}
+                        </p>
                       </td>
                       <td className="py-3 px-4">
                         <p className="font-semibold text-slate-900 truncate max-w-[180px]">
@@ -714,11 +866,11 @@ function SiswaContent() {
           </table>
         </CardContent>
 
-        {/* Pagination Bar */}
         {totalPages > 1 && (
           <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
             <span>
-              Halaman <strong>{currentPage}</strong> dari <strong>{totalPages}</strong>
+              Halaman <strong>{currentPage}</strong> dari{' '}
+              <strong>{totalPages}</strong>
             </span>
             <div className="flex items-center gap-1">
               <Button
@@ -733,7 +885,9 @@ function SiswaContent() {
                 variant="outline"
                 size="sm"
                 disabled={currentPage === totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() =>
+                  setCurrentPage((p) => Math.min(totalPages, p + 1))
+                }
               >
                 Selanjutnya
               </Button>
@@ -742,11 +896,193 @@ function SiswaContent() {
         )}
       </Card>
 
+      {/* Modal Unggah Excel Siswa */}
+      <Modal
+        isOpen={isUploadModalOpen}
+        onClose={() => setIsUploadModalOpen(false)}
+        title="Unggah Data Peserta Didik via Excel"
+        description="Gunakan template resmi dengan kolom NISN, Nama, Tanggal Lahir, Alamat, Nama Ayah, dan Nama Ibu."
+      >
+        <div className="space-y-4 text-xs">
+          {uploadFeedback && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{uploadFeedback}</span>
+            </div>
+          )}
+
+          {role === 'admin_dinas' && (
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Lembaga Tujuan *
+              </label>
+              <select
+                value={uploadTargetLembagaId}
+                onChange={(e) => setUploadTargetLembagaId(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-800 outline-none focus:ring-1 focus:ring-blue-600"
+              >
+                {lembagaList.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.nama} ({l.jenjang} - Kec. {l.kecamatan_nama})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Mode Pembaruan
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label
+                className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer ${uploadMode === 'perbarui'
+                    ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold'
+                    : 'border-slate-200 text-slate-600'
+                  }`}
+              >
+                <input
+                  type="radio"
+                  name="siswaUploadMode"
+                  checked={uploadMode === 'perbarui'}
+                  onChange={() => setUploadMode('perbarui')}
+                />
+                <span>Perbarui Saja (Upsert)</span>
+              </label>
+              <label
+                className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer ${uploadMode === 'ganti_semua'
+                    ? 'border-rose-600 bg-rose-50 text-rose-900 font-semibold'
+                    : 'border-slate-200 text-slate-600'
+                  }`}
+              >
+                <input
+                  type="radio"
+                  name="siswaUploadMode"
+                  checked={uploadMode === 'ganti_semua'}
+                  onChange={() => setUploadMode('ganti_semua')}
+                />
+                <span>Ganti Semua Data</span>
+              </label>
+            </div>
+          </div>
+
+          <div
+            onClick={() => fileInputRef.current?.click()}
+            className="border-2 border-dashed border-slate-300 hover:border-blue-600 rounded-xl p-5 text-center cursor-pointer bg-slate-50/60"
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+            <UploadCloud className="w-7 h-7 mx-auto text-blue-600 mb-1.5" />
+            <p className="font-bold text-slate-800">
+              {isParsingFile
+                ? 'Memvalidasi file...'
+                : uploadFileName || 'Klik untuk memilih file Excel (.xlsx / .csv)'}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Belum punya formatnya? Klik tombol <strong>Unduh Template</strong> di toolbar.
+            </p>
+          </div>
+
+          {parsedRows.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="flex items-center gap-2">
+                  <Badge variant="success">{validUploadCount} Valid</Badge>
+                  <Badge variant="danger">{invalidUploadCount} Error</Badge>
+                </div>
+                {invalidUploadCount > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleDownloadUploadErrors}
+                    leftIcon={<Download className="w-3.5 h-3.5" />}
+                  >
+                    Unduh Error
+                  </Button>
+                )}
+              </div>
+
+              <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-slate-100 sticky top-0">
+                    <tr>
+                      <th className="py-2 px-2">Baris</th>
+                      <th className="py-2 px-2">Status</th>
+                      <th className="py-2 px-2">Nama</th>
+                      <th className="py-2 px-2">Ayah / Ibu</th>
+                      <th className="py-2 px-2">Keterangan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {parsedRows.map((r) => (
+                      <tr
+                        key={r.rowNumber}
+                        className={r.isValid ? '' : 'bg-rose-50/50'}
+                      >
+                        <td className="py-1.5 px-2 font-mono">{r.rowNumber}</td>
+                        <td className="py-1.5 px-2">
+                          {r.isValid ? (
+                            <span className="text-emerald-700 font-semibold inline-flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3" /> Valid
+                            </span>
+                          ) : (
+                            <span className="text-rose-700 font-semibold">
+                              Error
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-1.5 px-2 font-medium">{r.nama || '-'}</td>
+                        <td className="py-1.5 px-2">
+                          {r.nama_ayah || '-'} / {r.nama_ibu || '-'}
+                        </td>
+                        <td className="py-1.5 px-2 text-rose-700">
+                          {r.errors.join('; ') || '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsUploadModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={validUploadCount === 0}
+              onClick={handleSaveUploadedSiswa}
+            >
+              Simpan {validUploadCount} Data Valid
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       {/* Modal Form Tambah / Edit Siswa */}
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={editingSiswa ? 'Ubah Data Peserta Didik' : 'Tambah Peserta Didik Manual'}
+        title={
+          editingSiswa
+            ? 'Ubah Data Peserta Didik'
+            : 'Tambah Peserta Didik Manual'
+        }
         description="Pastikan data identitas anak sesuai dengan Kartu Keluarga / Akta Kelahiran."
       >
         <form onSubmit={handleSaveSiswa} className="space-y-4 text-xs">
@@ -756,7 +1092,6 @@ function SiswaContent() {
             </div>
           )}
 
-          {/* Pilih Lembaga (Jika Admin Dinas) */}
           {role === 'admin_dinas' ? (
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
@@ -777,7 +1112,9 @@ function SiswaContent() {
           ) : (
             <div className="p-2.5 bg-blue-50 rounded-lg text-blue-900 border border-blue-100">
               <span className="font-bold">Lembaga: </span>
-              {ownSchool?.nama || currentUser.lembaga_nama || 'Lembaga tidak terdeteksi'}
+              {ownSchool?.nama ||
+                currentUser.lembaga_nama ||
+                'Lembaga tidak terdeteksi'}
             </div>
           )}
 
@@ -804,7 +1141,9 @@ function SiswaContent() {
                 type="text"
                 maxLength={10}
                 value={formNisn}
-                onChange={(e) => setFormNisn(e.target.value.replace(/[^0-9]/g, ''))}
+                onChange={(e) =>
+                  setFormNisn(e.target.value.replace(/[^0-9]/g, ''))
+                }
                 placeholder="Kosongkan jika belum memiliki NISN"
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600 font-mono"
               />
@@ -893,7 +1232,8 @@ function SiswaContent() {
       >
         <div className="space-y-4 text-xs">
           <p className="text-slate-600">
-            Apakah Anda yakin ingin menghapus data peserta didik ini dari sistem? Tindakan ini tidak dapat dibatalkan.
+            Apakah Anda yakin ingin menghapus data peserta didik ini dari
+            sistem? Tindakan ini tidak dapat dibatalkan.
           </p>
           <div className="flex items-center justify-end gap-2 pt-2">
             <Button
@@ -906,7 +1246,9 @@ function SiswaContent() {
             <Button
               variant="danger"
               size="sm"
-              onClick={() => deleteConfirmId && handleDeleteSiswa(deleteConfirmId)}
+              onClick={() =>
+                deleteConfirmId && handleDeleteSiswa(deleteConfirmId)
+              }
             >
               Ya, Hapus Data
             </Button>

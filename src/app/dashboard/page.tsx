@@ -6,15 +6,14 @@ import * as XLSX from 'xlsx';
 import {
   Users,
   School,
-  UploadCloud,
   CheckCircle2,
   AlertCircle,
   FileText,
-  ArrowRight,
   RotateCcw,
   Search,
   Building2,
   Download,
+  ArrowRight,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -345,41 +344,6 @@ export default function DashboardPage() {
     });
   };
 
-  const handleDownloadTemplateExcel = () => {
-    const sampleRows = [
-      {
-        NISN: '3190001234',
-        'Nama Lengkap': 'Aisyah Putri Ramadhani',
-        'Jenis Kelamin (L/P)': 'P',
-        'Tempat Lahir': 'Boyolali',
-        'Tanggal Lahir (YYYY-MM-DD)': '2020-05-14',
-        Alamat: 'Dukuh Krajan RT 02 RW 01, Kec. Selo',
-        'Nama Ayah': 'Budi Santoso',
-        'Nama Ibu': 'Siti Aminah',
-        'No HP Orang Tua': '081234567890',
-        'Jenjang (KB/TK/SPS/TPA)': ownSchool?.jenjang || 'TK',
-      },
-    ];
-
-    const worksheet = XLSX.utils.json_to_sheet(sampleRows);
-    worksheet['!cols'] = [
-      { wch: 16 },
-      { wch: 28 },
-      { wch: 20 },
-      { wch: 18 },
-      { wch: 26 },
-      { wch: 36 },
-      { wch: 24 },
-      { wch: 24 },
-      { wch: 18 },
-      { wch: 24 },
-    ];
-
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Template Siswa');
-    XLSX.writeFile(workbook, 'Template_Unggah_Data_Siswa_PAUDNI.xlsx');
-  };
-
   const handleExportRekapKecamatanExcel = () => {
     const rows = kecamatanRecapRows.map((r, idx) => ({
       No: idx + 1,
@@ -561,47 +525,6 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
-
-      {/* Quick Action CTA: Khusus Operator Sekolah */}
-      {role === 'operator_sekolah' && (
-        <div className="mb-6 bg-gradient-to-r from-blue-700 to-indigo-800 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/20 text-blue-100 text-xs font-semibold mb-2">
-              <UploadCloud className="w-3.5 h-3.5" />
-              Fitur Inti Pengumpulan Data
-            </div>
-            <h3 className="text-lg font-bold">
-              Unggah Rekap Data Peserta Didik Melalui Excel
-            </h3>
-            <p className="text-xs text-blue-100/90 max-w-xl mt-1">
-              Cukup unduh template, isi data siswa (NISN, Nama, Tanggal Lahir, Alamat, Nama Ayah, Nama Ibu), dan unggah secara massal. Sistem akan memvalidasi otomatis dalam hitungan detik.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              variant="outline"
-              size="md"
-              onClick={handleDownloadTemplateExcel}
-              className="bg-white/10 text-white border-white/30 hover:bg-white/20 font-semibold"
-              leftIcon={<Download className="w-4 h-4" />}
-            >
-              Unduh Template
-            </Button>
-
-            <Link href="/unggah">
-              <Button
-                variant="secondary"
-                size="md"
-                className="bg-white text-blue-900 hover:bg-blue-50 font-semibold"
-                rightIcon={<ArrowRight className="w-4 h-4" />}
-              >
-                Unggah File Sekarang
-              </Button>
-            </Link>
-          </div>
-        </div>
-      )}
 
       {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
