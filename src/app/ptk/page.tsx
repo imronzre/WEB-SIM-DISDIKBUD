@@ -55,44 +55,59 @@ function resolveOperatorSchool(
         if (byId) return byId;
     }
 
-    const userLembagaNama = (user.lembaga_nama ?? '').trim().toLowerCase();
-    if (userLembagaNama) {
+    const explicitSchoolName = (user.lembaga_nama ?? '').trim();
+    const accountName = (user.nama ?? '').trim();
+    const email = (user.email ?? '').trim().toLowerCase();
+
+    const candidateSchoolName =
+        explicitSchoolName ||
+        (accountName &&
+            !accountName.toLowerCase().startsWith('operator ') &&
+            !accountName.toLowerCase().includes('@')
+            ? accountName
+            : '') ||
+        (email.includes('suroteleng') ? 'TK Pertiwi Suroteleng 2' : '') ||
+        (email.includes('ampel') ? 'TK Negeri Pembina Ampel' : '');
+
+    if (candidateSchoolName) {
+        const normalizedCandidate = candidateSchoolName.toLowerCase();
         const byName = allLembaga.find(
-            (item) => (item.nama ?? '').trim().toLowerCase() === userLembagaNama
+            (item) => (item.nama ?? '').trim().toLowerCase() === normalizedCandidate
         );
         if (byName) return byName;
-    }
 
-    const email = (user.email ?? '').trim().toLowerCase();
-    const namaAkun = (user.nama ?? '').trim().toLowerCase();
+        const detectedKecId =
+            user.kecamatan_id ||
+            (email.includes('.selo') || normalizedCandidate.includes('suroteleng')
+                ? 'kec-selo'
+                : email.includes('.ampel') || normalizedCandidate.includes('ampel')
+                    ? 'kec-ampel'
+                    : 'kec-boyolali');
 
-    if (
-        email.includes('ampel') ||
-        namaAkun.includes('ampel') ||
-        namaAkun.includes('tk negeri pembina')
-    ) {
-        const existingAmpel = allLembaga.find(
-            (item) =>
-                String(item.id) === 'lem-ampel' ||
-                (item.nama ?? '').trim().toLowerCase() === 'tk negeri pembina ampel'
-        );
-        if (existingAmpel) return existingAmpel;
+        const detectedKecName =
+            user.kecamatan_nama ||
+            (detectedKecId === 'kec-selo'
+                ? 'Selo'
+                : detectedKecId === 'kec-ampel'
+                    ? 'Ampel'
+                    : 'Boyolali');
 
-        return AppDataStore.addLembaga({
-            id: user.lembaga_id || 'lem-ampel',
-            nama: user.lembaga_nama || 'TK Negeri Pembina Ampel',
-            kecamatan_id: user.kecamatan_id || 'kec-ampel',
-            kecamatan_nama: user.kecamatan_nama || 'Ampel',
-            jenjang: 'TK',
-        });
-    }
+        const upperName = candidateSchoolName.toUpperCase();
+        const detectedJenjang: 'TK' | 'KB' | 'SPS' | 'TPA' =
+            upperName.includes('KB ') || upperName.startsWith('KB')
+                ? 'KB'
+                : upperName.includes('SPS') || upperName.includes('POSYANDU')
+                    ? 'SPS'
+                    : upperName.includes('TPA')
+                        ? 'TPA'
+                        : 'TK';
 
-    if (user.lembaga_nama) {
         return AppDataStore.addLembaga({
             id: user.lembaga_id || undefined,
-            nama: user.lembaga_nama,
-            kecamatan_id: user.kecamatan_id,
-            kecamatan_nama: user.kecamatan_nama,
+            nama: candidateSchoolName,
+            kecamatan_id: detectedKecId,
+            kecamatan_nama: detectedKecName,
+            jenjang: detectedJenjang,
         });
     }
 
@@ -143,6 +158,7 @@ function PTKContent() {
     const [uploadTargetLembagaId, setUploadTargetLembagaId] = useState('');
     const [parsedPtkRows, setParsedPtkRows] = useState<ParsedPTKExcelRow[]>([]);
     const [isParsingFile, setIsParsingFile] = useState(false);
+    const [isSavingUpload, setIsSavingUpload] = useState(false);
     const [uploadFeedback, setUploadFeedback] = useState('');
 
     // Form Fields
@@ -172,6 +188,7 @@ function PTKContent() {
             const ownSchoolName = (
                 resolvedSchool?.nama ??
                 user.lembaga_nama ??
+                user.nama ??
                 ''
             )
                 .trim()
@@ -180,6 +197,7 @@ function PTKContent() {
             if (
                 resolvedSchool &&
                 (String(user.lembaga_id || '') !== String(resolvedSchool.id) ||
+                    (user.lembaga_nama ?? '') !== resolvedSchool.nama ||
                     !user.kecamatan_id)
             ) {
                 user = {
@@ -239,6 +257,7 @@ function PTKContent() {
             );
 
             setLembagaList(kecLembaga);
+            setUploadTargetLembagaId((prev) => prev || String(kecLembaga[0]?.id || ''));
             setKecamatanList(
                 ownKecId
                     ? allKecamatan.filter((k) => String(k.id) === ownKecId)
@@ -279,6 +298,7 @@ function PTKContent() {
                 if (targetLembaga) {
                     setSelectedKecamatan(String(targetLembaga.kecamatan_id));
                     setSelectedLembaga(String(targetLembaga.id));
+                    setUploadTargetLembagaId(String(targetLembaga.id));
                 }
             } else {
                 setSelectedKecamatan(preselectedKecamatan);
@@ -300,6 +320,7 @@ function PTKContent() {
     const effectiveOperatorSchoolName = (
         ownSchool?.nama ??
         currentUser.lembaga_nama ??
+        currentUser.nama ??
         ''
     )
         .trim()
@@ -402,14 +423,15 @@ function PTKContent() {
     };
 
     const handleOpenUploadModal = () => {
+        loadData();
         setUploadFeedback('');
         setParsedPtkRows([]);
         setUploadFileName('');
         if (fileInputRef.current) fileInputRef.current.value = '';
         setUploadTargetLembagaId(
             role === 'operator_sekolah'
-                ? String(effectiveOperatorLembagaId || '')
-                : String(lembagaList[0]?.id || '')
+                ? String(effectiveOperatorLembagaId || lembagaList[0]?.id || '')
+                : String(uploadTargetLembagaId || lembagaList[0]?.id || '')
         );
         setIsUploadModalOpen(true);
     };
@@ -452,13 +474,32 @@ function PTKContent() {
     };
 
     const handleSaveUploadedPTK = () => {
-        const targetId =
+        setUploadFeedback('');
+
+        let targetId =
             role === 'operator_sekolah'
-                ? String(effectiveOperatorLembagaId || '')
-                : uploadTargetLembagaId;
+                ? String(
+                    effectiveOperatorLembagaId ||
+                    lembagaList[0]?.id ||
+                    uploadTargetLembagaId ||
+                    ''
+                ).trim()
+                : String(uploadTargetLembagaId || lembagaList[0]?.id || '').trim();
+
+        if (!targetId && role === 'operator_sekolah') {
+            const ensuredSchool = resolveOperatorSchool(
+                currentUser,
+                AppDataStore.getLembagaList()
+            );
+            if (ensuredSchool) {
+                targetId = String(ensuredSchool.id);
+            }
+        }
 
         if (!targetId) {
-            setUploadFeedback('Lembaga tujuan belum terhubung.');
+            setUploadFeedback(
+                'Lembaga tujuan belum terhubung. Silakan pilih lembaga terlebih dahulu.'
+            );
             return;
         }
 
@@ -468,6 +509,7 @@ function PTKContent() {
             return;
         }
 
+        setIsSavingUpload(true);
         try {
             let savedCount = 0;
             for (const row of validRows) {
@@ -488,14 +530,19 @@ function PTKContent() {
             setIsUploadModalOpen(false);
             setParsedPtkRows([]);
             setUploadFileName('');
+            setUploadFeedback('');
+            setCurrentPage(1);
             loadData();
             alert(`Berhasil menyimpan ${savedCount} data PTK.`);
         } catch (err: any) {
-            setUploadFeedback(err.message || 'Gagal menyimpan data Excel PTK.');
+            setUploadFeedback(err?.message || 'Gagal menyimpan data Excel PTK.');
+        } finally {
+            setIsSavingUpload(false);
         }
     };
 
     const handleOpenAdd = () => {
+        loadData();
         setEditingPTK(null);
         setFormNama('');
         setFormNuptk('');
@@ -503,8 +550,8 @@ function PTKContent() {
         setFormAlamat('');
         setFormNoWa('');
         setFormLembagaId(
-            role === 'operator_sekolah' && effectiveOperatorLembagaId
-                ? String(effectiveOperatorLembagaId)
+            role === 'operator_sekolah'
+                ? String(effectiveOperatorLembagaId || lembagaList[0]?.id || '')
                 : lembagaList[0]?.id || ''
         );
         setFormError('');
@@ -541,10 +588,25 @@ function PTKContent() {
         e.preventDefault();
         setFormError('');
 
-        const targetLembagaId =
-            role === 'operator_sekolah' && effectiveOperatorLembagaId
-                ? String(effectiveOperatorLembagaId)
-                : formLembagaId;
+        let targetLembagaId =
+            role === 'operator_sekolah'
+                ? String(
+                    effectiveOperatorLembagaId ||
+                    lembagaList[0]?.id ||
+                    formLembagaId ||
+                    ''
+                ).trim()
+                : String(formLembagaId || '').trim();
+
+        if (!targetLembagaId && role === 'operator_sekolah') {
+            const ensuredSchool = resolveOperatorSchool(
+                currentUser,
+                AppDataStore.getLembagaList()
+            );
+            if (ensuredSchool) {
+                targetLembagaId = String(ensuredSchool.id);
+            }
+        }
 
         const cleanWa = formNoWa.replace(/[^0-9]/g, '').trim();
         const cleanNuptk = formNuptk.replace(/[^0-9]/g, '').trim();
@@ -608,7 +670,7 @@ function PTKContent() {
             title="Pendidik & Tenaga Kependidikan"
             subtitle={
                 role === 'operator_sekolah'
-                    ? `Kelola data Kepala Sekolah dan Guru ${ownSchool?.nama || currentUser.lembaga_nama || 'lembaga yang Anda ampu'}`
+                    ? `Kelola data Kepala Sekolah dan Guru ${ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'lembaga yang Anda ampu'}`
                     : role === 'admin_kecamatan'
                         ? `Data Kepala Sekolah dan Guru di Kecamatan ${currentUser.kecamatan_nama || ''}`
                         : 'Kelola dan pantau data Kepala Sekolah dan Guru se-Kabupaten Boyolali'
@@ -923,7 +985,7 @@ function PTKContent() {
                         </div>
                     )}
 
-                    {role === 'admin_dinas' && (
+                    {role !== 'operator_sekolah' ? (
                         <div>
                             <label className="block font-semibold text-slate-700 mb-1">
                                 Lembaga Tujuan *
@@ -939,6 +1001,20 @@ function PTKContent() {
                                     </option>
                                 ))}
                             </select>
+                        </div>
+                    ) : (
+                        <div className="p-2.5 bg-blue-50 rounded-lg text-blue-900 border border-blue-100">
+                            <span className="font-bold">Lembaga Tujuan: </span>
+                            {ownSchool?.nama ||
+                                currentUser.lembaga_nama ||
+                                currentUser.nama ||
+                                'Lembaga tidak terdeteksi'}
+                            {(ownSchool?.kecamatan_nama || currentUser.kecamatan_nama) && (
+                                <span className="text-blue-700">
+                                    {' '}
+                                    (Kec. {ownSchool?.kecamatan_nama || currentUser.kecamatan_nama})
+                                </span>
+                            )}
                         </div>
                     )}
 
@@ -1039,10 +1115,12 @@ function PTKContent() {
                             type="button"
                             variant="primary"
                             size="sm"
-                            disabled={validUploadCount === 0}
+                            disabled={validUploadCount === 0 || isParsingFile || isSavingUpload}
                             onClick={handleSaveUploadedPTK}
                         >
-                            Simpan {validUploadCount} Data Valid
+                            {isSavingUpload
+                                ? 'Menyimpan...'
+                                : `Simpan ${validUploadCount} Data Valid`}
                         </Button>
                     </div>
                 </div>
@@ -1088,6 +1166,7 @@ function PTKContent() {
                             <span className="font-bold">Lembaga: </span>
                             {ownSchool?.nama ||
                                 currentUser.lembaga_nama ||
+                                currentUser.nama ||
                                 'Lembaga tidak terdeteksi'}
                         </div>
                     )}
