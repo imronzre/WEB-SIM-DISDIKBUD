@@ -1015,12 +1015,15 @@ export class AppDataStore {
     } else if (role === 'operator_sekolah') {
       const lemId = user.lembaga_id ? String(user.lembaga_id) : '';
       const email = (user.email ?? '').trim().toLowerCase();
+      const rawName = (user.lembaga_nama ?? user.nama ?? '').trim();
       const lemName = (
-        user.lembaga_nama ??
-        (email.includes('ampel') ? 'TK Negeri Pembina Ampel' : '')
-      )
-        .trim()
-        .toLowerCase();
+        rawName ||
+        (email.includes('suroteleng')
+          ? 'TK Pertiwi Suroteleng 2'
+          : email.includes('ampel')
+            ? 'TK Negeri Pembina Ampel'
+            : '')
+      ).toLowerCase();
 
       lembagaList = lembagaList.filter(
         (l) =>

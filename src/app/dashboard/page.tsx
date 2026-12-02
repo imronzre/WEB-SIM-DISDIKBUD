@@ -52,44 +52,59 @@ function resolveOperatorSchool(
     if (byId) return byId;
   }
 
-  const userSchoolName = (user.lembaga_nama ?? '').trim().toLowerCase();
-  if (userSchoolName) {
+  const explicitSchoolName = (user.lembaga_nama ?? '').trim();
+  const accountName = (user.nama ?? '').trim();
+  const email = (user.email ?? '').trim().toLowerCase();
+
+  const candidateSchoolName =
+    explicitSchoolName ||
+    (accountName &&
+      !accountName.toLowerCase().startsWith('operator ') &&
+      !accountName.toLowerCase().includes('@')
+      ? accountName
+      : '') ||
+    (email.includes('suroteleng') ? 'TK Pertiwi Suroteleng 2' : '') ||
+    (email.includes('ampel') ? 'TK Negeri Pembina Ampel' : '');
+
+  if (candidateSchoolName) {
+    const normalizedCandidate = candidateSchoolName.toLowerCase();
     const byName = allLembaga.find(
-      (item) => (item.nama ?? '').trim().toLowerCase() === userSchoolName
+      (item) => (item.nama ?? '').trim().toLowerCase() === normalizedCandidate
     );
     if (byName) return byName;
-  }
 
-  const email = (user.email ?? '').trim().toLowerCase();
-  const namaAkun = (user.nama ?? '').trim().toLowerCase();
+    const detectedKecId =
+      user.kecamatan_id ||
+      (email.includes('.selo') || normalizedCandidate.includes('suroteleng')
+        ? 'kec-selo'
+        : email.includes('.ampel') || normalizedCandidate.includes('ampel')
+          ? 'kec-ampel'
+          : 'kec-boyolali');
 
-  if (
-    email.includes('ampel') ||
-    namaAkun.includes('ampel') ||
-    namaAkun.includes('tk negeri pembina')
-  ) {
-    const existingAmpel = allLembaga.find(
-      (item) =>
-        String(item.id) === 'lem-ampel' ||
-        (item.nama ?? '').trim().toLowerCase() === 'tk negeri pembina ampel'
-    );
-    if (existingAmpel) return existingAmpel;
+    const detectedKecName =
+      user.kecamatan_nama ||
+      (detectedKecId === 'kec-selo'
+        ? 'Selo'
+        : detectedKecId === 'kec-ampel'
+          ? 'Ampel'
+          : 'Boyolali');
 
-    return AppDataStore.addLembaga({
-      id: user.lembaga_id || 'lem-ampel',
-      nama: user.lembaga_nama || 'TK Negeri Pembina Ampel',
-      kecamatan_id: user.kecamatan_id || 'kec-ampel',
-      kecamatan_nama: user.kecamatan_nama || 'Ampel',
-      jenjang: 'TK',
-    });
-  }
+    const upperName = candidateSchoolName.toUpperCase();
+    const detectedJenjang: JenjangType =
+      upperName.includes('KB ') || upperName.startsWith('KB')
+        ? 'KB'
+        : upperName.includes('SPS') || upperName.includes('POSYANDU')
+          ? 'SPS'
+          : upperName.includes('TPA')
+            ? 'TPA'
+            : 'TK';
 
-  if (user.lembaga_nama) {
     return AppDataStore.addLembaga({
       id: user.lembaga_id || undefined,
-      nama: user.lembaga_nama,
-      kecamatan_id: user.kecamatan_id,
-      kecamatan_nama: user.kecamatan_nama,
+      nama: candidateSchoolName,
+      kecamatan_id: detectedKecId,
+      kecamatan_nama: detectedKecName,
+      jenjang: detectedJenjang,
     });
   }
 
@@ -119,6 +134,7 @@ export default function DashboardPage() {
       if (
         resolvedSchool &&
         (String(user.lembaga_id || '') !== String(resolvedSchool.id) ||
+          (user.lembaga_nama ?? '') !== resolvedSchool.nama ||
           !user.kecamatan_id)
       ) {
         user = {
@@ -135,8 +151,9 @@ export default function DashboardPage() {
 
       setCurrentUser(user);
 
+      const refreshedLembaga = AppDataStore.getLembagaList();
       const ownSchools = resolvedSchool
-        ? allLembaga.filter(
+        ? refreshedLembaga.filter(
           (item) =>
             String(item.id) === String(resolvedSchool.id) ||
             (item.nama ?? '').trim().toLowerCase() ===
@@ -177,7 +194,6 @@ export default function DashboardPage() {
       );
       setFocusedKec('all');
     } else {
-      // Admin Dinas: seluruh kecamatan dan seluruh lembaga
       setCurrentUser(user);
       setScopedLembaga(allLembaga);
       setScopedKecamatan(allKec);
@@ -188,7 +204,6 @@ export default function DashboardPage() {
   const role = currentUser ? normalizeRole(currentUser.role) : 'admin_dinas';
   const isAdminDinas = role === 'admin_dinas';
 
-  // Kartu statistik & distribusi jenjang selalu menghitung cakupan sekolah yang diampu akun ini
   const stats = useMemo(() => {
     let totalSiswa = 0;
     let siswaKB = 0;
@@ -207,7 +222,7 @@ export default function DashboardPage() {
       else if (j === 'SPS') siswaSPS += count;
       else if (j === 'TPA') siswaTPA += count;
 
-      if (lem.last_upload) {
+      if (lem.last_upload || count > 0) {
         lembagaSudahUnggah += 1;
       }
     }
@@ -232,7 +247,6 @@ export default function DashboardPage() {
     };
   }, [scopedLembaga]);
 
-  // Lembaga yang tampil di rincian & dipakai menghitung rekap
   const filteredLembaga = useMemo(() => {
     return scopedLembaga.filter((item) => {
       if (
@@ -252,7 +266,6 @@ export default function DashboardPage() {
     });
   }, [scopedLembaga, isAdminDinas, focusedKec, selectedJenjang]);
 
-  // Baris rekapitulasi: hanya kecamatan dalam cakupan akun & hanya menghitung lembaga dalam cakupan akun
   const kecamatanRecapRows: KecamatanRecapRow[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
@@ -439,7 +452,7 @@ export default function DashboardPage() {
           ? 'Ringkasan data peserta didik dan rekapitulasi 22 kecamatan se-Kabupaten Boyolali'
           : role === 'admin_kecamatan'
             ? `Rekapitulasi dan data sekolah di Kecamatan ${currentUser.kecamatan_nama || ''}`
-            : `Rekapitulasi & pengelolaan data ${ownSchool?.nama || currentUser.lembaga_nama || 'lembaga yang Anda ampu'}`
+            : `Rekapitulasi & pengelolaan data ${ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'lembaga yang Anda ampu'}`
       }
     >
       {/* Overview Cards */}
@@ -530,7 +543,6 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Kolom Kiri (2 Cols) */}
         <div className="lg:col-span-2 min-w-0 space-y-6">
-          {/* Kotak Tunggal: Judul + Filter Minimalis + Tabel Rekap */}
           <Card className="overflow-hidden">
             <div className="p-5 border-b border-slate-100 space-y-3.5">
               <div className="flex items-start justify-between gap-3">
@@ -826,7 +838,6 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
 
-          {/* Rincian Lembaga / Sekolah */}
           <div ref={lembagaSectionRef}>
             <Card className="overflow-hidden">
               <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -944,8 +955,8 @@ export default function DashboardPage() {
                     className="bg-purple-600 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                        ? (stats.siswaKB / stats.totalSiswa) * 100
-                        : 0
+                          ? (stats.siswaKB / stats.totalSiswa) * 100
+                          : 0
                         }%`,
                     }}
                   />
@@ -962,8 +973,8 @@ export default function DashboardPage() {
                     className="bg-blue-600 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                        ? (stats.siswaTK / stats.totalSiswa) * 100
-                        : 0
+                          ? (stats.siswaTK / stats.totalSiswa) * 100
+                          : 0
                         }%`,
                     }}
                   />
@@ -980,8 +991,8 @@ export default function DashboardPage() {
                     className="bg-amber-500 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                        ? (stats.siswaSPS / stats.totalSiswa) * 100
-                        : 0
+                          ? (stats.siswaSPS / stats.totalSiswa) * 100
+                          : 0
                         }%`,
                     }}
                   />
@@ -998,8 +1009,8 @@ export default function DashboardPage() {
                     className="bg-emerald-600 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                        ? (stats.siswaTPA / stats.totalSiswa) * 100
-                        : 0
+                          ? (stats.siswaTPA / stats.totalSiswa) * 100
+                          : 0
                         }%`,
                     }}
                   />
