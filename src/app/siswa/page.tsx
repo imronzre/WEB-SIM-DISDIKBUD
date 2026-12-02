@@ -48,44 +48,59 @@ function resolveOperatorSchool(
     if (byId) return byId;
   }
 
-  const userLembagaNama = (user.lembaga_nama ?? '').trim().toLowerCase();
-  if (userLembagaNama) {
+  const explicitSchoolName = (user.lembaga_nama ?? '').trim();
+  const accountName = (user.nama ?? '').trim();
+  const email = (user.email ?? '').trim().toLowerCase();
+
+  const candidateSchoolName =
+    explicitSchoolName ||
+    (accountName &&
+      !accountName.toLowerCase().startsWith('operator ') &&
+      !accountName.toLowerCase().includes('@')
+      ? accountName
+      : '') ||
+    (email.includes('suroteleng') ? 'TK Pertiwi Suroteleng 2' : '') ||
+    (email.includes('ampel') ? 'TK Negeri Pembina Ampel' : '');
+
+  if (candidateSchoolName) {
+    const normalizedCandidate = candidateSchoolName.toLowerCase();
     const byName = allLembaga.find(
-      (item) => (item.nama ?? '').trim().toLowerCase() === userLembagaNama
+      (item) => (item.nama ?? '').trim().toLowerCase() === normalizedCandidate
     );
     if (byName) return byName;
-  }
 
-  const email = (user.email ?? '').trim().toLowerCase();
-  const namaAkun = (user.nama ?? '').trim().toLowerCase();
+    const detectedKecId =
+      user.kecamatan_id ||
+      (email.includes('.selo') || normalizedCandidate.includes('suroteleng')
+        ? 'kec-selo'
+        : email.includes('.ampel') || normalizedCandidate.includes('ampel')
+          ? 'kec-ampel'
+          : 'kec-boyolali');
 
-  if (
-    email.includes('ampel') ||
-    namaAkun.includes('ampel') ||
-    namaAkun.includes('tk negeri pembina')
-  ) {
-    const existingAmpel = allLembaga.find(
-      (item) =>
-        String(item.id) === 'lem-ampel' ||
-        (item.nama ?? '').trim().toLowerCase() === 'tk negeri pembina ampel'
-    );
-    if (existingAmpel) return existingAmpel;
+    const detectedKecName =
+      user.kecamatan_nama ||
+      (detectedKecId === 'kec-selo'
+        ? 'Selo'
+        : detectedKecId === 'kec-ampel'
+          ? 'Ampel'
+          : 'Boyolali');
 
-    return AppDataStore.addLembaga({
-      id: user.lembaga_id || 'lem-ampel',
-      nama: user.lembaga_nama || 'TK Negeri Pembina Ampel',
-      kecamatan_id: user.kecamatan_id || 'kec-ampel',
-      kecamatan_nama: user.kecamatan_nama || 'Ampel',
-      jenjang: 'TK',
-    });
-  }
+    const upperName = candidateSchoolName.toUpperCase();
+    const detectedJenjang: 'TK' | 'KB' | 'SPS' | 'TPA' =
+      upperName.includes('KB ') || upperName.startsWith('KB')
+        ? 'KB'
+        : upperName.includes('SPS') || upperName.includes('POSYANDU')
+          ? 'SPS'
+          : upperName.includes('TPA')
+            ? 'TPA'
+            : 'TK';
 
-  if (user.lembaga_nama) {
     return AppDataStore.addLembaga({
       id: user.lembaga_id || undefined,
-      nama: user.lembaga_nama,
-      kecamatan_id: user.kecamatan_id,
-      kecamatan_nama: user.kecamatan_nama,
+      nama: candidateSchoolName,
+      kecamatan_id: detectedKecId,
+      kecamatan_nama: detectedKecName,
+      jenjang: detectedJenjang,
     });
   }
 
@@ -126,7 +141,9 @@ function SiswaContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadFileName, setUploadFileName] = useState('');
   const [uploadTargetLembagaId, setUploadTargetLembagaId] = useState('');
-  const [uploadMode, setUploadMode] = useState<'perbarui' | 'ganti_semua'>('perbarui');
+  const [uploadMode, setUploadMode] = useState<'perbarui' | 'ganti_semua'>(
+    'perbarui'
+  );
   const [parsedRows, setParsedRows] = useState<ParsedExcelRow[]>([]);
   const [isParsingFile, setIsParsingFile] = useState(false);
   const [isSavingUpload, setIsSavingUpload] = useState(false);
@@ -160,6 +177,7 @@ function SiswaContent() {
       const ownSchoolName = (
         resolvedSchool?.nama ??
         user.lembaga_nama ??
+        user.nama ??
         ''
       )
         .trim()
@@ -168,6 +186,7 @@ function SiswaContent() {
       if (
         resolvedSchool &&
         (String(user.lembaga_id || '') !== String(resolvedSchool.id) ||
+          (user.lembaga_nama ?? '') !== resolvedSchool.nama ||
           !user.kecamatan_id)
       ) {
         user = {
@@ -236,7 +255,6 @@ function SiswaContent() {
         setSelectedLembaga('all');
       }
     } else {
-      // Admin Dinas
       setCurrentUser(user);
       setLembagaList(allLembaga);
       setKecamatanList(allKecamatan);
@@ -274,6 +292,7 @@ function SiswaContent() {
   const effectiveOperatorSchoolName = (
     ownSchool?.nama ??
     currentUser.lembaga_nama ??
+    currentUser.nama ??
     ''
   )
     .trim()
@@ -361,6 +380,7 @@ function SiswaContent() {
   };
 
   const handleOpenUploadModal = () => {
+    loadData();
     setUploadFeedback('');
     setParsedRows([]);
     setUploadFileName('');
@@ -413,7 +433,7 @@ function SiswaContent() {
   const handleSaveUploadedSiswa = () => {
     setUploadFeedback('');
 
-    const targetId =
+    let targetId =
       role === 'operator_sekolah'
         ? String(
           effectiveOperatorLembagaId ||
@@ -422,6 +442,16 @@ function SiswaContent() {
           ''
         ).trim()
         : String(uploadTargetLembagaId || lembagaList[0]?.id || '').trim();
+
+    if (!targetId && role === 'operator_sekolah') {
+      const ensuredSchool = resolveOperatorSchool(
+        currentUser,
+        AppDataStore.getLembagaList()
+      );
+      if (ensuredSchool) {
+        targetId = String(ensuredSchool.id);
+      }
+    }
 
     if (!targetId) {
       setUploadFeedback(
@@ -460,9 +490,7 @@ function SiswaContent() {
         `Berhasil menyimpan ${res.successCount} data siswa (${res.insertedCount} baru, ${res.updatedCount} diperbarui).`
       );
     } catch (err: any) {
-      setUploadFeedback(
-        err?.message || 'Gagal menyimpan data Excel siswa.'
-      );
+      setUploadFeedback(err?.message || 'Gagal menyimpan data Excel siswa.');
     } finally {
       setIsSavingUpload(false);
     }
@@ -571,7 +599,8 @@ function SiswaContent() {
     if (
       role === 'operator_sekolah' &&
       (!targetSiswa ||
-        (String(targetSiswa.lembaga_id) !== String(effectiveOperatorLembagaId) &&
+        (String(targetSiswa.lembaga_id) !==
+          String(effectiveOperatorLembagaId) &&
           (targetSiswa.lembaga_nama ?? '').trim().toLowerCase() !==
           effectiveOperatorSchoolName))
     ) {
@@ -607,7 +636,7 @@ function SiswaContent() {
       title="Manajemen Peserta Didik"
       subtitle={
         role === 'operator_sekolah'
-          ? `Kelola data peserta didik ${ownSchool?.nama || currentUser.lembaga_nama || 'lembaga yang Anda ampu'}`
+          ? `Kelola data peserta didik ${ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'lembaga yang Anda ampu'}`
           : role === 'admin_kecamatan'
             ? `Data peserta didik wilayah Kecamatan ${currentUser.kecamatan_nama || ''}`
             : 'Kelola, cari, dan telusuri data siswa jenjang TK, KB, SPS, dan TPA'
@@ -622,8 +651,8 @@ function SiswaContent() {
             <strong className="text-blue-700">{filteredSiswa.length}</strong>{' '}
             peserta didik
             {role === 'operator_sekolah' &&
-              (ownSchool?.nama || currentUser.lembaga_nama)
-              ? ` di ${ownSchool?.nama || currentUser.lembaga_nama}`
+              (ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama)
+              ? ` di ${ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama}`
               : ''}
           </span>
         </div>
@@ -675,7 +704,9 @@ function SiswaContent() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div
               className={
-                role === 'operator_sekolah' ? 'sm:col-span-2 lg:col-span-3' : ''
+                role === 'operator_sekolah'
+                  ? 'sm:col-span-2 lg:col-span-3'
+                  : ''
               }
             >
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -955,8 +986,14 @@ function SiswaContent() {
               <span className="font-bold">Lembaga Tujuan: </span>
               {ownSchool?.nama ||
                 currentUser.lembaga_nama ||
-                lembagaList[0]?.nama ||
+                currentUser.nama ||
                 'Lembaga tidak terdeteksi'}
+              {(ownSchool?.kecamatan_nama || currentUser.kecamatan_nama) && (
+                <span className="text-blue-700">
+                  {' '}
+                  (Kec. {ownSchool?.kecamatan_nama || currentUser.kecamatan_nama})
+                </span>
+              )}
             </div>
           )}
 
@@ -1067,7 +1104,9 @@ function SiswaContent() {
                             </span>
                           )}
                         </td>
-                        <td className="py-1.5 px-2 font-medium">{r.nama || '-'}</td>
+                        <td className="py-1.5 px-2 font-medium">
+                          {r.nama || '-'}
+                        </td>
                         <td className="py-1.5 px-2">
                           {r.nama_ayah || '-'} / {r.nama_ibu || '-'}
                         </td>
@@ -1146,6 +1185,7 @@ function SiswaContent() {
               <span className="font-bold">Lembaga: </span>
               {ownSchool?.nama ||
                 currentUser.lembaga_nama ||
+                currentUser.nama ||
                 'Lembaga tidak terdeteksi'}
             </div>
           )}
