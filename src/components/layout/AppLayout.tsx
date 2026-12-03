@@ -10,7 +10,6 @@ import {
   School,
   FileText,
   UserCog,
-  History,
   LogOut,
   Menu,
   X,
@@ -22,7 +21,6 @@ import {
   Eye,
   EyeOff,
   CheckCircle2,
-  UploadCloud,
   MapPin,
 } from 'lucide-react';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
@@ -326,61 +324,56 @@ export default function AppLayout({
 
   const role = normalizeRole(currentUser.role);
 
-  // Pembatasan Akses Menu Sesuai Role
+  // Pembatasan Akses Menu Sidebar Ringkas Sesuai Role
   const navItems = [
     {
       label: 'Dashboard',
       href: '/dashboard',
       icon: LayoutDashboard,
       roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
-    },
-    {
-      label: 'Data Lembaga',
-      href: '/lembaga',
-      icon: School,
-      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
-    },
-    {
-      label: 'Data Siswa',
-      href: '/siswa',
-      icon: Users,
-      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
-    },
-    {
-      label: 'Data PTK',
-      href: '/ptk',
-      icon: UserCheck,
-      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
-    },
-    {
-      label: 'Unggah Excel',
-      href: '/unggah',
-      icon: UploadCloud,
-      roles: ['admin_dinas', 'operator_sekolah'],
-    },
-    {
-      label: 'Laporan & Cetak',
-      href: '/laporan',
-      icon: FileText,
-      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+      routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
     {
       label: 'Data Kecamatan',
       href: '/kecamatan',
       icon: MapPin,
       roles: ['admin_dinas'],
+      routeRoles: ['admin_dinas'],
+    },
+    {
+      label: 'Data Lembaga',
+      href: '/lembaga',
+      icon: School,
+      roles: ['admin_dinas'],
+      routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+    },
+    {
+      label: 'Data Siswa',
+      href: '/siswa',
+      icon: Users,
+      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+      routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+    },
+    {
+      label: 'Data PTK',
+      href: '/ptk',
+      icon: UserCheck,
+      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+      routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+    },
+    {
+      label: 'Laporan & Cetak',
+      href: '/laporan',
+      icon: FileText,
+      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+      routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
     {
       label: 'Manajemen Akun',
       href: '/pengguna',
       icon: UserCog,
       roles: ['admin_dinas'],
-    },
-    {
-      label: 'Log Aktivitas',
-      href: '/log-aktivitas',
-      icon: History,
-      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+      routeRoles: ['admin_dinas'],
     },
   ];
 
@@ -390,7 +383,7 @@ export default function AppLayout({
   const currentNavRule = navItems.find(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
   );
-  const isUnauthorizedPage = currentNavRule && !currentNavRule.roles.includes(role);
+  const isUnauthorizedPage = currentNavRule && !currentNavRule.routeRoles.includes(role);
 
   const roleDisplayInfo = {
     admin_dinas: {

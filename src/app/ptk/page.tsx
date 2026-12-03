@@ -371,6 +371,7 @@ function PTKContent() {
 
     const handleOpenUploadModal = async () => {
         await loadData();
+        setUploadMode('perbarui');
         setUploadFeedback('');
         setParsedPtkRows([]);
         setUploadFileName('');

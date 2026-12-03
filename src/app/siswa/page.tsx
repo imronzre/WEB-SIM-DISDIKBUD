@@ -327,6 +327,7 @@ function SiswaContent() {
 
   const handleOpenUploadModal = async () => {
     await loadData();
+    setUploadMode('perbarui');
     setUploadFeedback('');
     setParsedRows([]);
     setUploadFileName('');

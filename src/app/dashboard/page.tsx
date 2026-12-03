@@ -546,13 +546,11 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        {/* Kolom Kiri (2 Cols) */}
-        <div className="lg:col-span-2 min-w-0 space-y-6">
+      {/* Main Content (Full-Width Compact Layout) */}
+      <div className="space-y-6">
           <Card className="overflow-hidden">
             <div className="p-5 border-b border-slate-100 space-y-3.5">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div>
                   <h3 className="text-base font-bold text-slate-900 leading-snug">
                     {role === 'operator_sekolah'
@@ -568,12 +566,12 @@ export default function DashboardPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   {hasActiveFilter && (
                     <button
                       type="button"
                       onClick={handleResetFilters}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition whitespace-nowrap no-print"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       Reset
@@ -582,6 +580,26 @@ export default function DashboardPage() {
                   <Badge variant="info" className="whitespace-nowrap">
                     {kecamatanRecapRows.length} Kecamatan
                   </Badge>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleExportRekapKecamatanExcel}
+                    className="no-print"
+                    leftIcon={<Download className="w-3.5 h-3.5" />}
+                  >
+                    Ekspor Excel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => window.print()}
+                    className="no-print"
+                    leftIcon={<Printer className="w-3.5 h-3.5" />}
+                  >
+                    Cetak PDF
+                  </Button>
                 </div>
               </div>
 
@@ -872,7 +890,7 @@ export default function DashboardPage() {
                       <button
                         type="button"
                         onClick={handleResetLembagaFilters}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition whitespace-nowrap no-print"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         Reset Filter
@@ -881,6 +899,16 @@ export default function DashboardPage() {
                     <Badge variant="default" className="shrink-0 whitespace-nowrap">
                       {filteredLembaga.length} dari {scopedLembaga.length} Lembaga
                     </Badge>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleExportLembagaExcel}
+                      className="no-print"
+                      leftIcon={<Download className="w-3.5 h-3.5" />}
+                    >
+                      Ekspor Excel
+                    </Button>
                   </div>
                 </div>
 
@@ -1021,15 +1049,25 @@ export default function DashboardPage() {
                               {lem.total_siswa ?? 0}
                             </Link>
                           </td>
-                          <td className="py-3 px-4 text-right">
-                            <Link
-                              href={`/siswa?lembaga_id=${lem.id}`}
-                              className="text-blue-700 hover:text-blue-900 font-semibold text-xs hover:underline"
-                            >
-                              {role === 'operator_sekolah'
-                                ? 'Kelola Siswa →'
-                                : 'Lihat Siswa →'}
-                            </Link>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-3">
+                              {role === 'operator_sekolah' && (
+                                <Link
+                                  href="/lembaga"
+                                  className="text-slate-600 hover:text-slate-900 font-semibold text-xs hover:underline"
+                                >
+                                  Profil Lembaga
+                                </Link>
+                              )}
+                              <Link
+                                href={`/siswa?lembaga_id=${lem.id}`}
+                                className="text-blue-700 hover:text-blue-900 font-semibold text-xs hover:underline"
+                              >
+                                {role === 'operator_sekolah'
+                                  ? 'Kelola Siswa →'
+                                  : 'Lihat Siswa →'}
+                              </Link>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1039,20 +1077,33 @@ export default function DashboardPage() {
               </CardContent>
             </Card>
           </div>
-        </div>
 
-        {/* Kolom Kanan (1 Col): Distribusi Jenjang & Cetak Rekapitulasi */}
-        <div className="min-w-0 space-y-4">
+          {/* Distribusi Jenjang (Compact Bottom Row) */}
           <Card>
-            <div className="p-5 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900">
-                Distribusi Jenjang
-              </h3>
+            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Distribusi Jenjang Peserta Didik
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Proporsi siswa per jenjang pendidikan dalam cakupan akun Anda
+                </p>
+              </div>
+              <Link href="/laporan" className="no-print">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<FileText className="w-3.5 h-3.5" />}
+                  rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                >
+                  Halaman Laporan &amp; Cetak
+                </Button>
+              </Link>
             </div>
-            <CardContent className="p-5 space-y-4">
+            <CardContent className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>KB (Kelompok Bermain)</span>
+                  <span>KB / PAUD</span>
                   <span>{stats.siswaKB} Siswa</span>
                 </div>
                 <div className="w-full bg-slate-100 rounded-full h-2.5">
@@ -1070,7 +1121,7 @@ export default function DashboardPage() {
 
               <div>
                 <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>TK (Taman Kanak-Kanak)</span>
+                  <span>TK</span>
                   <span>{stats.siswaTK} Siswa</span>
                 </div>
                 <div className="w-full bg-slate-100 rounded-full h-2.5">
@@ -1088,7 +1139,7 @@ export default function DashboardPage() {
 
               <div>
                 <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>SPS (Satuan PAUD Sejenis)</span>
+                  <span>SPS / Posyandu</span>
                   <span>{stats.siswaSPS} Siswa</span>
                 </div>
                 <div className="w-full bg-slate-100 rounded-full h-2.5">
@@ -1106,7 +1157,7 @@ export default function DashboardPage() {
 
               <div>
                 <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>TPA (Taman Penitipan Anak)</span>
+                  <span>TPA</span>
                   <span>{stats.siswaTPA} Siswa</span>
                 </div>
                 <div className="w-full bg-slate-100 rounded-full h-2.5">
@@ -1123,64 +1174,6 @@ export default function DashboardPage() {
               </div>
             </CardContent>
           </Card>
-
-          <Card className="bg-slate-900 text-white border-slate-800">
-            <CardContent className="p-5">
-              <h4 className="font-bold text-sm text-white mb-1">
-                Cetak &amp; Ekspor Rekapitulasi
-              </h4>
-              <p className="text-xs text-slate-400 mb-4">
-                Unduh file Excel terstruktur sesuai cakupan akun &amp; filter aktif atau buka halaman laporan lengkap.
-              </p>
-              <div className="flex flex-col gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleExportRekapKecamatanExcel}
-                  className="w-full justify-between bg-slate-800 text-white border-slate-700 hover:bg-slate-700"
-                  leftIcon={<Download className="w-3.5 h-3.5 text-emerald-400" />}
-                  rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
-                >
-                  Cetak Excel Rekap Kecamatan
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleExportLembagaExcel}
-                  className="w-full justify-between bg-slate-800 text-white border-slate-700 hover:bg-slate-700"
-                  leftIcon={<Download className="w-3.5 h-3.5 text-blue-400" />}
-                  rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
-                >
-                  Cetak Excel Rincian Lembaga
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => window.print()}
-                  className="w-full justify-between bg-slate-800 text-white border-slate-700 hover:bg-slate-700 no-print"
-                  leftIcon={<Printer className="w-3.5 h-3.5 text-amber-400" />}
-                  rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
-                >
-                  Cetak Ringkasan (PDF)
-                </Button>
-                <Link href="/laporan">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full justify-between bg-slate-800 text-white border-slate-700 hover:bg-slate-700"
-                    leftIcon={<FileText className="w-3.5 h-3.5 text-slate-300" />}
-                    rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
-                  >
-                    Halaman Laporan Lengkap
-                  </Button>
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
       </div>
     </AppLayout>
   );
