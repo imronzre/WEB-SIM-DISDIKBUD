@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
+import { isSupabaseConfigured } from '@/lib/supabase/client';
 import { UserProfile, Kecamatan, Lembaga, normalizeRole } from '@/lib/types';
 import { formatDateIndo } from '@/lib/utils';
 
@@ -235,75 +236,127 @@ export default function PenggunaPage() {
 
     const deletedSet = getDeletedKeys();
 
-    let localUsers: ManagedUser[] = INITIAL_MANAGED_USERS;
+    let localUsers: ManagedUser[] = [];
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('boyolali_users_list');
       if (saved) {
         try {
-          localUsers = JSON.parse(saved);
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            localUsers = parsed;
+          }
         } catch {
-          localUsers = INITIAL_MANAGED_USERS;
+          localUsers = [];
         }
       }
     }
 
-    const mergedInitial = mergeKecamatanUsers(localUsers, deletedSet);
-    persistUsers(mergedInitial);
+    const usingSupabase = isSupabaseConfigured();
+    if (!usingSupabase) {
+      const fallbackInitial =
+        localUsers.length > 0 ? localUsers : INITIAL_MANAGED_USERS;
+      const mergedInitial = mergeKecamatanUsers(fallbackInitial, deletedSet);
+      persistUsers(mergedInitial);
+    } else if (localUsers.length > 0) {
+      // Sementara sebelum response /api/pengguna tiba, hanya tampilkan user dengan UUID valid jika sudah ada di cache
+      const cachedUuidUsers = localUsers.filter(
+        (u) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(u.id || ''))
+      );
+      if (cachedUuidUsers.length > 0) {
+        persistUsers(cachedUuidUsers);
+      }
+    }
 
     try {
       const res = await fetch('/api/pengguna', { cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
 
-      if (res.ok && Array.isArray(data.users) && data.users.length > 0) {
+      if (res.ok && Array.isArray(data.users)) {
         const dbUsers: ManagedUser[] = (data.users as ManagedUser[]).filter(
           (d) => !isUserDeleted(d, deletedSet)
         );
-        const dbById = new Map<string, ManagedUser>();
-        const dbByEmail = new Map<string, ManagedUser>();
+        const localById = new Map<string, ManagedUser>();
+        const localByEmail = new Map<string, ManagedUser>();
 
-        for (const d of dbUsers) {
-          if (d.id) dbById.set(d.id, d);
-          if (d.email) dbByEmail.set(d.email.trim().toLowerCase(), d);
+        for (const lu of localUsers) {
+          if (lu.id) localById.set(lu.id, lu);
+          if (lu.email) localByEmail.set(lu.email.trim().toLowerCase(), lu);
         }
 
-        const updatedLocal = mergedInitial.map((lu) => {
-          const match =
-            dbById.get(lu.id) || dbByEmail.get(lu.email.trim().toLowerCase());
-          if (!match) return lu;
+        if (usingSupabase) {
+          const syncedUsers: ManagedUser[] = dbUsers.map((du) => {
+            const localMatch =
+              localById.get(du.id) ||
+              (du.email ? localByEmail.get(du.email.trim().toLowerCase()) : undefined);
+            const latestStatus = du.password_status || 'default';
+            return {
+              ...du,
+              password_status: latestStatus,
+              password:
+                latestStatus === 'default'
+                  ? DEFAULT_PASSWORD
+                  : localMatch?.password || DEFAULT_PASSWORD,
+            };
+          });
+          persistUsers(syncedUsers);
+          return;
+        }
 
-          const latestStatus = match.password_status || lu.password_status || 'default';
-          return {
-            ...lu,
-            id: match.id || lu.id,
-            nama: match.nama || lu.nama,
-            role: match.role || lu.role,
-            kecamatan_id: match.kecamatan_id ?? lu.kecamatan_id,
-            kecamatan_nama: match.kecamatan_nama ?? lu.kecamatan_nama,
-            lembaga_id: match.lembaga_id ?? lu.lembaga_id,
-            lembaga_nama: match.lembaga_nama ?? lu.lembaga_nama,
-            password_status: latestStatus,
-            password:
-              latestStatus === 'default'
-                ? DEFAULT_PASSWORD
-                : lu.password || DEFAULT_PASSWORD,
-          };
-        });
+        if (dbUsers.length > 0) {
+          const dbById = new Map<string, ManagedUser>();
+          const dbByEmail = new Map<string, ManagedUser>();
+          for (const d of dbUsers) {
+            if (d.id) dbById.set(d.id, d);
+            if (d.email) dbByEmail.set(d.email.trim().toLowerCase(), d);
+          }
 
-        const existingEmails = new Set(
-          updatedLocal.map((u) => u.email.trim().toLowerCase())
-        );
-        const existingIds = new Set(updatedLocal.map((u) => u.id));
+          const mergedBase = mergeKecamatanUsers(
+            localUsers.length > 0 ? localUsers : INITIAL_MANAGED_USERS,
+            deletedSet
+          );
+          const updatedLocal = mergedBase.map((lu) => {
+            const match =
+              dbById.get(lu.id) || dbByEmail.get(lu.email.trim().toLowerCase());
+            if (!match) return lu;
 
-        const onlyInDb = dbUsers.filter(
-          (d) =>
-            !existingIds.has(d.id) &&
-            (!d.email || !existingEmails.has(d.email.trim().toLowerCase()))
-        );
+            const latestStatus = match.password_status || lu.password_status || 'default';
+            return {
+              ...lu,
+              id: match.id || lu.id,
+              nama: match.nama || lu.nama,
+              role: match.role || lu.role,
+              kecamatan_id: match.kecamatan_id ?? lu.kecamatan_id,
+              kecamatan_nama: match.kecamatan_nama ?? lu.kecamatan_nama,
+              lembaga_id: match.lembaga_id ?? lu.lembaga_id,
+              lembaga_nama: match.lembaga_nama ?? lu.lembaga_nama,
+              password_status: latestStatus,
+              password:
+                latestStatus === 'default'
+                  ? DEFAULT_PASSWORD
+                  : lu.password || DEFAULT_PASSWORD,
+            };
+          });
 
-        persistUsers(mergeKecamatanUsers([...onlyInDb, ...updatedLocal], deletedSet));
+          const existingEmails = new Set(
+            updatedLocal.map((u) => u.email.trim().toLowerCase())
+          );
+          const existingIds = new Set(updatedLocal.map((u) => u.id));
+          const onlyInDb = dbUsers.filter(
+            (d) =>
+              !existingIds.has(d.id) &&
+              (!d.email || !existingEmails.has(d.email.trim().toLowerCase()))
+          );
+          persistUsers(mergeKecamatanUsers([...onlyInDb, ...updatedLocal], deletedSet));
+        }
       }
     } catch {
-      // tetap gunakan mergedInitial jika offline
+      if (!usingSupabase) {
+        const mergedInitial = mergeKecamatanUsers(
+          localUsers.length > 0 ? localUsers : INITIAL_MANAGED_USERS,
+          deletedSet
+        );
+        persistUsers(mergedInitial);
+      }
     }
   };
 

@@ -493,6 +493,53 @@ async function fetchAllTableRows(
 export class AppDataStore {
   private static syncInFlight: Promise<void> | null = null;
   private static hasMigratedLocal = false;
+  private static ensureOperatorInFlight = new Map<string, Promise<UserProfile>>();
+  private static addLembagaInFlight = new Map<string, Promise<Lembaga>>();
+
+  private static purgeStaticDemoCacheIfSupabase(): void {
+    if (!isSupabaseConfigured() || typeof window === 'undefined') return;
+
+    const kec = loadFromStorage<Kecamatan[]>('kecamatan', []);
+    if (Array.isArray(kec) && kec.some((k) => !isUuid(String(k.id)))) {
+      saveToStorage(
+        'kecamatan',
+        kec.filter((k) => isUuid(String(k.id)))
+      );
+    }
+
+    const lem = loadFromStorage<Lembaga[]>('lembaga', []);
+    if (
+      Array.isArray(lem) &&
+      lem.some((l) => STATIC_DEMO_LEMBAGA_IDS.has(String(l.id)))
+    ) {
+      saveToStorage(
+        'lembaga',
+        lem.filter((l) => !STATIC_DEMO_LEMBAGA_IDS.has(String(l.id)))
+      );
+    }
+
+    const sis = loadFromStorage<Siswa[]>('siswa', []);
+    if (
+      Array.isArray(sis) &&
+      sis.some((s) => STATIC_DEMO_SISWA_IDS.has(String(s.id)))
+    ) {
+      saveToStorage(
+        'siswa',
+        sis.filter((s) => !STATIC_DEMO_SISWA_IDS.has(String(s.id)))
+      );
+    }
+
+    const ptk = loadFromStorage<PTK[]>('ptk', []);
+    if (
+      Array.isArray(ptk) &&
+      ptk.some((p) => STATIC_DEMO_PTK_IDS.has(String(p.id)))
+    ) {
+      saveToStorage(
+        'ptk',
+        ptk.filter((p) => !STATIC_DEMO_PTK_IDS.has(String(p.id)))
+      );
+    }
+  }
 
   static getCurrentUser(): UserProfile {
     return loadFromStorage<UserProfile>('current_user', DEMO_PROFILES.admin);
@@ -519,178 +566,191 @@ export class AppDataStore {
   static async ensureOperatorLembaga(
     user: UserProfile
   ): Promise<UserProfile> {
-    const role = normalizeRole(user.role);
-
-    if (role === 'admin_kecamatan') {
-      try {
-        const resolvedKec = await this.resolveKecamatan(
-          user.kecamatan_id,
-          user.kecamatan_nama,
-          `${user.nama || ''} ${user.email || ''}`
-        );
-        const nextUser: UserProfile = {
-          ...user,
-          kecamatan_id: resolvedKec.id,
-          kecamatan_nama: resolvedKec.nama,
-          lembaga_id: null,
-          lembaga_nama: null,
-        };
-        if (
-          isSupabaseConfigured() &&
-          isUuid(nextUser.id) &&
-          (!user.kecamatan_id || !isUuid(user.kecamatan_id))
-        ) {
-          const supabase = createClient();
-          await supabase
-            .from('profiles')
-            .update({
-              email: nextUser.email || null,
-              kecamatan_id: resolvedKec.id,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', nextUser.id);
-        }
-        saveToStorage('current_user', nextUser);
-        return nextUser;
-      } catch {
-        return user;
-      }
+    const key = String(user.id || user.email || 'anon').trim().toLowerCase();
+    const existingFlight = this.ensureOperatorInFlight.get(key);
+    if (existingFlight) {
+      return await existingFlight;
     }
 
-    if (role !== 'operator_sekolah') {
-      return user;
-    }
+    const promise = (async () => {
+      const role = normalizeRole(user.role);
 
-    try {
-      // Pastikan daftar kecamatan UUID sudah dimuat
-      await this.resolveKecamatan(null, null, null).catch(() => null);
-      const kecList = this.getKecamatan();
-      const hintText = `${user.lembaga_nama || ''} ${user.nama || ''} ${user.email || ''}`;
-
-      let resolvedKec: Kecamatan;
-      try {
-        resolvedKec = await this.resolveKecamatan(
-          user.kecamatan_id,
-          user.kecamatan_nama,
-          hintText
-        );
-      } catch {
-        resolvedKec = await this.resolveKecamatan(null, null, hintText);
-      }
-
-      const candidateName = inferSchoolNameForOperator(user, kecList);
-      let matchedLembaga: Lembaga | undefined;
-
-      if (user.lembaga_id && isUuid(user.lembaga_id)) {
-        matchedLembaga = this.getLembagaById(user.lembaga_id);
-        if (!matchedLembaga && isSupabaseConfigured()) {
-          const supabase = createClient();
-          const { data: sbLem } = await supabase
-            .from('lembaga')
-            .select('*, kecamatan:kecamatan_id (nama)')
-            .eq('id', user.lembaga_id)
-            .maybeSingle();
-          if (sbLem) {
-            matchedLembaga = mapSupabaseLembagaRow(sbLem, resolvedKec.nama);
-            upsertLembagaInLocalCache(matchedLembaga);
-          }
-        }
-      }
-
-      if (!matchedLembaga && candidateName) {
-        matchedLembaga = await this.addLembaga({
-          id: user.lembaga_id && isUuid(user.lembaga_id) ? user.lembaga_id : undefined,
-          nama: candidateName,
-          kecamatan_id: resolvedKec.id,
-          kecamatan_nama: resolvedKec.nama,
-          jenjang: inferJenjangFromSchoolName(candidateName),
-        });
-      }
-
-      const nextUser: UserProfile = {
-        ...user,
-        kecamatan_id:
-          matchedLembaga?.kecamatan_id || resolvedKec.id || user.kecamatan_id || null,
-        kecamatan_nama:
-          matchedLembaga?.kecamatan_nama ||
-          resolvedKec.nama ||
-          user.kecamatan_nama ||
-          null,
-        lembaga_id: matchedLembaga?.id || user.lembaga_id || null,
-        lembaga_nama:
-          matchedLembaga?.nama || user.lembaga_nama || candidateName || null,
-      };
-
-      const needsProfileSync =
-        !user.lembaga_id ||
-        !isUuid(user.lembaga_id) ||
-        !user.kecamatan_id ||
-        !isUuid(user.kecamatan_id) ||
-        String(user.lembaga_id || '') !== String(nextUser.lembaga_id || '') ||
-        String(user.kecamatan_id || '') !== String(nextUser.kecamatan_id || '');
-
-      if (isSupabaseConfigured() && isUuid(nextUser.id) && needsProfileSync) {
-        const supabase = createClient();
-        const profilePatch: Record<string, any> = {
-          updated_at: new Date().toISOString(),
-        };
-        if (nextUser.email) {
-          profilePatch.email = nextUser.email;
-        }
-        if (isUuid(nextUser.kecamatan_id)) {
-          profilePatch.kecamatan_id = nextUser.kecamatan_id;
-        }
-        if (isUuid(nextUser.lembaga_id)) {
-          profilePatch.lembaga_id = nextUser.lembaga_id;
-        }
-
-        if (profilePatch.kecamatan_id || profilePatch.lembaga_id) {
-          try {
+      if (role === 'admin_kecamatan') {
+        try {
+          const resolvedKec = await this.resolveKecamatan(
+            user.kecamatan_id,
+            user.kecamatan_nama,
+            `${user.nama || ''} ${user.email || ''}`
+          );
+          const nextUser: UserProfile = {
+            ...user,
+            kecamatan_id: resolvedKec.id,
+            kecamatan_nama: resolvedKec.nama,
+            lembaga_id: null,
+            lembaga_nama: null,
+          };
+          if (
+            isSupabaseConfigured() &&
+            isUuid(nextUser.id) &&
+            (!user.kecamatan_id || !isUuid(user.kecamatan_id))
+          ) {
+            const supabase = createClient();
             await supabase
               .from('profiles')
-              .upsert({
-                id: nextUser.id,
+              .update({
                 email: nextUser.email || null,
-                nama: nextUser.nama,
-                role: nextUser.role,
-                kecamatan_id: isUuid(nextUser.kecamatan_id)
-                  ? nextUser.kecamatan_id
-                  : null,
-                lembaga_id: isUuid(nextUser.lembaga_id)
-                  ? nextUser.lembaga_id
-                  : null,
-                updated_at: profilePatch.updated_at,
-              });
-          } catch {
-            // abaikan jika gagal update profil
+                kecamatan_id: resolvedKec.id,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', nextUser.id);
           }
-
-          try {
-            const { data: authData } = await supabase.auth.getUser();
-            if (authData?.user?.id === nextUser.id) {
-              await supabase.auth.updateUser({
-                data: {
-                  nama: nextUser.nama,
-                  role: nextUser.role,
-                  kecamatan_id: nextUser.kecamatan_id,
-                  kecamatan_nama: nextUser.kecamatan_nama,
-                  lembaga_id: nextUser.lembaga_id,
-                  lembaga_nama: nextUser.lembaga_nama,
-                },
-              });
-            }
-          } catch {
-            // abaikan jika gagal update metadata auth
-          }
+          saveToStorage('current_user', nextUser);
+          return nextUser;
+        } catch {
+          return user;
         }
       }
 
-      saveToStorage('current_user', nextUser);
-      return nextUser;
-    } catch (e) {
-      console.warn('ensureOperatorLembaga warning:', e);
-      return user;
-    }
+      if (role !== 'operator_sekolah') {
+        return user;
+      }
+
+      try {
+        // Pastikan daftar kecamatan UUID sudah dimuat
+        await this.resolveKecamatan(null, null, null).catch(() => null);
+        const kecList = this.getKecamatan();
+        const hintText = `${user.lembaga_nama || ''} ${user.nama || ''} ${user.email || ''}`;
+
+        let resolvedKec: Kecamatan;
+        try {
+          resolvedKec = await this.resolveKecamatan(
+            user.kecamatan_id,
+            user.kecamatan_nama,
+            hintText
+          );
+        } catch {
+          resolvedKec = await this.resolveKecamatan(null, null, hintText);
+        }
+
+        const candidateName = inferSchoolNameForOperator(user, kecList);
+        let matchedLembaga: Lembaga | undefined;
+
+        if (user.lembaga_id && isUuid(user.lembaga_id)) {
+          matchedLembaga = this.getLembagaById(user.lembaga_id);
+          if (!matchedLembaga && isSupabaseConfigured()) {
+            const supabase = createClient();
+            const { data: sbLem } = await supabase
+              .from('lembaga')
+              .select('*, kecamatan:kecamatan_id (nama)')
+              .eq('id', user.lembaga_id)
+              .maybeSingle();
+            if (sbLem) {
+              matchedLembaga = mapSupabaseLembagaRow(sbLem, resolvedKec.nama);
+              upsertLembagaInLocalCache(matchedLembaga);
+            }
+          }
+        }
+
+        if (!matchedLembaga && candidateName) {
+          matchedLembaga = await this.addLembaga({
+            id: user.lembaga_id && isUuid(user.lembaga_id) ? user.lembaga_id : undefined,
+            nama: candidateName,
+            kecamatan_id: resolvedKec.id,
+            kecamatan_nama: resolvedKec.nama,
+            jenjang: inferJenjangFromSchoolName(candidateName),
+          });
+        }
+
+        const nextUser: UserProfile = {
+          ...user,
+          kecamatan_id:
+            matchedLembaga?.kecamatan_id || resolvedKec.id || user.kecamatan_id || null,
+          kecamatan_nama:
+            matchedLembaga?.kecamatan_nama ||
+            resolvedKec.nama ||
+            user.kecamatan_nama ||
+            null,
+          lembaga_id: matchedLembaga?.id || user.lembaga_id || null,
+          lembaga_nama:
+            matchedLembaga?.nama || user.lembaga_nama || candidateName || null,
+        };
+
+        const needsProfileSync =
+          !user.lembaga_id ||
+          !isUuid(user.lembaga_id) ||
+          !user.kecamatan_id ||
+          !isUuid(user.kecamatan_id) ||
+          String(user.lembaga_id || '') !== String(nextUser.lembaga_id || '') ||
+          String(user.kecamatan_id || '') !== String(nextUser.kecamatan_id || '');
+
+        if (isSupabaseConfigured() && isUuid(nextUser.id) && needsProfileSync) {
+          const supabase = createClient();
+          const profilePatch: Record<string, any> = {
+            updated_at: new Date().toISOString(),
+          };
+          if (nextUser.email) {
+            profilePatch.email = nextUser.email;
+          }
+          if (isUuid(nextUser.kecamatan_id)) {
+            profilePatch.kecamatan_id = nextUser.kecamatan_id;
+          }
+          if (isUuid(nextUser.lembaga_id)) {
+            profilePatch.lembaga_id = nextUser.lembaga_id;
+          }
+
+          if (profilePatch.kecamatan_id || profilePatch.lembaga_id) {
+            try {
+              await supabase
+                .from('profiles')
+                .upsert({
+                  id: nextUser.id,
+                  email: nextUser.email || null,
+                  nama: nextUser.nama,
+                  role: nextUser.role,
+                  kecamatan_id: isUuid(nextUser.kecamatan_id)
+                    ? nextUser.kecamatan_id
+                    : null,
+                  lembaga_id: isUuid(nextUser.lembaga_id)
+                    ? nextUser.lembaga_id
+                    : null,
+                  updated_at: profilePatch.updated_at,
+                });
+            } catch {
+              // abaikan jika gagal update profil
+            }
+
+            try {
+              const { data: authData } = await supabase.auth.getUser();
+              if (authData?.user?.id === nextUser.id) {
+                await supabase.auth.updateUser({
+                  data: {
+                    nama: nextUser.nama,
+                    role: nextUser.role,
+                    kecamatan_id: nextUser.kecamatan_id,
+                    kecamatan_nama: nextUser.kecamatan_nama,
+                    lembaga_id: nextUser.lembaga_id,
+                    lembaga_nama: nextUser.lembaga_nama,
+                  },
+                });
+              }
+            } catch {
+              // abaikan jika gagal update metadata auth
+            }
+          }
+        }
+
+        saveToStorage('current_user', nextUser);
+        return nextUser;
+      } catch (e) {
+        console.warn('ensureOperatorLembaga warning:', e);
+        return user;
+      }
+    })().finally(() => {
+      this.ensureOperatorInFlight.delete(key);
+    });
+
+    this.ensureOperatorInFlight.set(key, promise);
+    return await promise;
   }
 
   private static async syncLembagaStatsInSupabase(
@@ -1132,6 +1192,9 @@ export class AppDataStore {
           await this.migrateLocalDataToSupabase();
         }
 
+        // Bersihkan item dummy statis (lem-1..4, sis-1..7, ptk-1..2) & slug lama agar tidak menipu tampilan
+        this.purgeStaticDemoCacheIfSupabase();
+
         const kecById = new Map(kecList.map((k) => [String(k.id), k]));
 
         // 3. Ambil seluruh tabel utama dari Supabase secara paralel
@@ -1381,6 +1444,10 @@ export class AppDataStore {
   }
 
   static getKecamatan(): Kecamatan[] {
+    if (isSupabaseConfigured()) {
+      const list = loadFromStorage<Kecamatan[]>('kecamatan', []);
+      return list.filter((k) => isUuid(String(k.id)));
+    }
     return loadFromStorage<Kecamatan[]>('kecamatan', INITIAL_KECAMATAN);
   }
 
@@ -1389,8 +1456,12 @@ export class AppDataStore {
     jenjang?: string;
     q?: string;
   }): Lembaga[] {
-    const fallback = isSupabaseConfigured() ? [] : INITIAL_LEMBAGA;
-    const all = loadFromStorage<Lembaga[]>('lembaga', fallback);
+    const supabaseActive = isSupabaseConfigured();
+    const fallback = supabaseActive ? [] : INITIAL_LEMBAGA;
+    let all = loadFromStorage<Lembaga[]>('lembaga', fallback);
+    if (supabaseActive) {
+      all = all.filter((l) => !STATIC_DEMO_LEMBAGA_IDS.has(String(l.id)));
+    }
     const siswaList = this.getSiswaList();
 
     const countByLembaga = new Map<string, number>();
@@ -1541,60 +1612,76 @@ export class AppDataStore {
     );
 
     if (isSupabaseConfigured()) {
-      const supabase = createClient();
+      const lockKey =
+        data.id && isUuid(String(data.id))
+          ? `id::${String(data.id)}`
+          : `kec::${resolvedKec.id}::${cleanNama.toLowerCase()}`;
+      const existingFlight = this.addLembagaInFlight.get(lockKey);
+      if (existingFlight) {
+        return await existingFlight;
+      }
 
-      if (data.id && isUuid(String(data.id))) {
-        const { data: byId, error: byIdErr } = await supabase
+      const promise = (async () => {
+        const supabase = createClient();
+
+        if (data.id && isUuid(String(data.id))) {
+          const { data: byId, error: byIdErr } = await supabase
+            .from('lembaga')
+            .select('*, kecamatan:kecamatan_id (nama)')
+            .eq('id', String(data.id))
+            .maybeSingle();
+
+          if (byIdErr) {
+            throw new Error(
+              `Gagal memeriksa data lembaga di Supabase: ${byIdErr.message}`
+            );
+          }
+          if (byId) {
+            const mapped = mapSupabaseLembagaRow(byId, resolvedKec.nama);
+            upsertLembagaInLocalCache(mapped);
+            return mapped;
+          }
+        }
+
+        const { data: existingRows, error: lookupErr } = await supabase
           .from('lembaga')
           .select('*, kecamatan:kecamatan_id (nama)')
-          .eq('id', String(data.id))
-          .maybeSingle();
+          .eq('kecamatan_id', resolvedKec.id)
+          .ilike('nama', cleanNama)
+          .limit(1);
 
-        if (byIdErr) {
+        if (lookupErr) {
           throw new Error(
-            `Gagal memeriksa data lembaga di Supabase: ${byIdErr.message}`
+            `Gagal memeriksa duplikasi lembaga di Supabase: ${lookupErr.message}`
           );
         }
-        if (byId) {
-          const mapped = mapSupabaseLembagaRow(byId, resolvedKec.nama);
-          upsertLembagaInLocalCache(mapped);
+
+        if (Array.isArray(existingRows) && existingRows.length > 0) {
+          const mapped = mapSupabaseLembagaRow(existingRows[0], resolvedKec.nama);
+          upsertLembagaInLocalCache(
+            mapped,
+            data.id && !isUuid(String(data.id)) ? [String(data.id)] : []
+          );
           return mapped;
         }
-      }
 
-      const { data: existingRows, error: lookupErr } = await supabase
-        .from('lembaga')
-        .select('*, kecamatan:kecamatan_id (nama)')
-        .eq('kecamatan_id', resolvedKec.id)
-        .ilike('nama', cleanNama)
-        .limit(1);
-
-      if (lookupErr) {
-        throw new Error(
-          `Gagal memeriksa duplikasi lembaga di Supabase: ${lookupErr.message}`
+        const user = this.getCurrentUser();
+        return await this.saveLembaga(
+          {
+            ...data,
+            id: data.id && isUuid(String(data.id)) ? data.id : undefined,
+            nama: cleanNama,
+            kecamatan_id: resolvedKec.id,
+            kecamatan_nama: resolvedKec.nama,
+          },
+          user
         );
-      }
+      })().finally(() => {
+        this.addLembagaInFlight.delete(lockKey);
+      });
 
-      if (Array.isArray(existingRows) && existingRows.length > 0) {
-        const mapped = mapSupabaseLembagaRow(existingRows[0], resolvedKec.nama);
-        upsertLembagaInLocalCache(
-          mapped,
-          data.id && !isUuid(String(data.id)) ? [String(data.id)] : []
-        );
-        return mapped;
-      }
-
-      const user = this.getCurrentUser();
-      return await this.saveLembaga(
-        {
-          ...data,
-          id: data.id && isUuid(String(data.id)) ? data.id : undefined,
-          nama: cleanNama,
-          kecamatan_id: resolvedKec.id,
-          kecamatan_nama: resolvedKec.nama,
-        },
-        user
-      );
+      this.addLembagaInFlight.set(lockKey, promise);
+      return await promise;
     }
 
     const user = this.getCurrentUser();
@@ -1817,8 +1904,12 @@ export class AppDataStore {
     jenjang?: string;
     q?: string;
   }): Siswa[] {
-    const fallback = isSupabaseConfigured() ? [] : INITIAL_SISWA;
+    const supabaseActive = isSupabaseConfigured();
+    const fallback = supabaseActive ? [] : INITIAL_SISWA;
     let list = loadFromStorage<Siswa[]>('siswa', fallback);
+    if (supabaseActive) {
+      list = list.filter((s) => !STATIC_DEMO_SISWA_IDS.has(String(s.id)));
+    }
 
     if (filter?.kecamatan_id) {
       list = list.filter(
@@ -2094,8 +2185,12 @@ export class AppDataStore {
     jabatan?: string;
     q?: string;
   }): PTK[] {
-    const fallback = isSupabaseConfigured() ? [] : INITIAL_PTK;
+    const supabaseActive = isSupabaseConfigured();
+    const fallback = supabaseActive ? [] : INITIAL_PTK;
     let list = loadFromStorage<PTK[]>('ptk', fallback);
+    if (supabaseActive) {
+      list = list.filter((p) => !STATIC_DEMO_PTK_IDS.has(String(p.id)));
+    }
 
     if (filter?.kecamatan_id) {
       list = list.filter(
