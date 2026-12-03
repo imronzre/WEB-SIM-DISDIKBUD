@@ -22,6 +22,8 @@ import {
   Eye,
   EyeOff,
   CheckCircle2,
+  UploadCloud,
+  MapPin,
 } from 'lucide-react';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { UserProfile, normalizeRole } from '@/lib/types';
@@ -333,6 +335,12 @@ export default function AppLayout({
       roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
     {
+      label: 'Data Lembaga',
+      href: '/lembaga',
+      icon: School,
+      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+    },
+    {
       label: 'Data Siswa',
       href: '/siswa',
       icon: Users,
@@ -345,10 +353,22 @@ export default function AppLayout({
       roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
     {
+      label: 'Unggah Excel',
+      href: '/unggah',
+      icon: UploadCloud,
+      roles: ['admin_dinas', 'operator_sekolah'],
+    },
+    {
       label: 'Laporan & Cetak',
       href: '/laporan',
       icon: FileText,
       roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
+    },
+    {
+      label: 'Data Kecamatan',
+      href: '/kecamatan',
+      icon: MapPin,
+      roles: ['admin_dinas'],
     },
     {
       label: 'Manajemen Akun',
@@ -360,7 +380,7 @@ export default function AppLayout({
       label: 'Log Aktivitas',
       href: '/log-aktivitas',
       icon: History,
-      roles: ['admin_dinas'],
+      roles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
   ];
 

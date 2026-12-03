@@ -216,11 +216,14 @@ export default function LaporanPage() {
       return false;
     }
 
-    if (
-      filterJenjang !== 'all' &&
-      String(s.jenjang || '').toUpperCase() !== filterJenjang
-    ) {
-      return false;
+    if (filterJenjang !== 'all') {
+      const sj = String(s.jenjang || '').trim().toUpperCase();
+      const targetJ = String(filterJenjang).trim().toUpperCase();
+      const matchJenjang =
+        sj === targetJ ||
+        (targetJ === 'KB' && sj === 'PAUD') ||
+        (targetJ === 'SPS' && sj === 'POSYANDU');
+      if (!matchJenjang) return false;
     }
 
     return true;
@@ -368,6 +371,8 @@ export default function LaporanPage() {
                 >
                   <option value="all">Semua Jenjang</option>
                   <option value="TK">TK (Taman Kanak-Kanak)</option>
+                  <option value="PAUD">PAUD</option>
+                  <option value="Posyandu">Posyandu</option>
                   <option value="KB">KB (Kelompok Bermain)</option>
                   <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
                   <option value="TPA">TPA (Taman Penitipan Anak)</option>

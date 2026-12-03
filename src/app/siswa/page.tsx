@@ -12,6 +12,7 @@ import {
   UploadCloud,
   CheckCircle2,
   AlertCircle,
+  Printer,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -593,8 +594,18 @@ function SiswaContent() {
       }
       breadcrumbs={[{ label: 'Data Siswa' }]}
     >
+      {/* Print Header */}
+      <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
+        <h2 className="text-lg font-bold uppercase">
+          DAFTAR DATA PESERTA DIDIK PAUDNI KAB. BOYOLALI
+        </h2>
+        <p className="text-xs text-slate-600">
+          Dicetak oleh: {currentUser.nama} • Total: {filteredSiswa.length} Peserta Didik
+        </p>
+      </div>
+
       {/* Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
         <div>
           <span className="text-xs font-semibold text-slate-500">
             Ditemukan{' '}
@@ -615,6 +626,15 @@ function SiswaContent() {
             leftIcon={<Download className="w-4 h-4" />}
           >
             Ekspor Excel
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => window.print()}
+            disabled={filteredSiswa.length === 0}
+            leftIcon={<Printer className="w-4 h-4" />}
+          >
+            Cetak / PDF
           </Button>
 
           {canModify && (
@@ -649,7 +669,7 @@ function SiswaContent() {
       </div>
 
       {/* Filter Card */}
-      <Card className="mb-6">
+      <Card className="mb-6 no-print">
         <CardContent className="p-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div
@@ -768,7 +788,7 @@ function SiswaContent() {
                 <th className="py-3 px-4">Orang Tua (Ayah / Ibu)</th>
                 <th className="py-3 px-4">Lembaga &amp; Jenjang</th>
                 {canModify && (
-                  <th className="py-3 px-4 text-center w-24">Aksi</th>
+                  <th className="py-3 px-4 text-center w-24 no-print">Aksi</th>
                 )}
               </tr>
             </thead>
@@ -789,90 +809,114 @@ function SiswaContent() {
                   </td>
                 </tr>
               ) : (
-                paginatedSiswa.map((s, idx) => {
-                  const age = calculateAge(s.tanggal_lahir);
-                  return (
-                    <tr key={s.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3 px-4 text-center text-slate-400 font-medium">
-                        {(currentPage - 1) * itemsPerPage + idx + 1}
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="font-bold text-slate-900">{s.nama}</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          NISN:{' '}
-                          {s.nisn ? (
-                            <span className="font-mono text-blue-700 font-medium">
-                              {s.nisn}
-                            </span>
-                          ) : (
-                            <span className="italic text-slate-400">
-                              Belum memiliki NISN
+                <>
+                  {paginatedSiswa.map((s, idx) => {
+                    const age = calculateAge(s.tanggal_lahir);
+                    return (
+                      <tr key={s.id} className="hover:bg-slate-50/80 transition print:hidden">
+                        <td className="py-3 px-4 text-center text-slate-400 font-medium">
+                          {(currentPage - 1) * itemsPerPage + idx + 1}
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-slate-900">{s.nama}</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            NISN:{' '}
+                            {s.nisn ? (
+                              <span className="font-mono text-blue-700 font-medium">
+                                {s.nisn}
+                              </span>
+                            ) : (
+                              <span className="italic text-slate-400">
+                                Belum memiliki NISN
+                              </span>
+                            )}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="text-slate-800 font-medium">
+                            {formatDateIndo(s.tanggal_lahir)}
+                          </p>
+                          {age !== null && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
+                              {age} Tahun
                             </span>
                           )}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="text-slate-800 font-medium">
-                          {formatDateIndo(s.tanggal_lahir)}
-                        </p>
-                        {age !== null && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
-                            {age} Tahun
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-slate-700 max-w-xs truncate">
-                        {s.alamat}
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="text-slate-800 font-medium">
-                          Ayah: {s.nama_ayah}
-                        </p>
-                        <p className="text-slate-500 text-[11px]">
-                          Ibu: {s.nama_ibu}
-                        </p>
-                      </td>
-                      <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900 truncate max-w-[180px]">
-                          {s.lembaga_nama}
-                        </p>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <JenjangBadge jenjang={s.jenjang || 'TK'} />
-                          <span className="text-[10px] text-slate-400">
-                            Kec. {s.kecamatan_nama}
-                          </span>
-                        </div>
-                      </td>
-                      {canModify && (
-                        <td className="py-3 px-4 text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              onClick={() => handleOpenEdit(s)}
-                              className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                              title="Edit Data"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => setDeleteConfirmId(s.id)}
-                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                              title="Hapus Data"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                        </td>
+                        <td className="py-3 px-4 text-slate-700 max-w-xs truncate">
+                          {s.alamat}
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="text-slate-800 font-medium">
+                            Ayah: {s.nama_ayah}
+                          </p>
+                          <p className="text-slate-500 text-[11px]">
+                            Ibu: {s.nama_ibu}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-slate-900 truncate max-w-[180px]">
+                            {s.lembaga_nama}
+                          </p>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <JenjangBadge jenjang={s.jenjang || 'TK'} />
+                            <span className="text-[10px] text-slate-400">
+                              Kec. {s.kecamatan_nama}
+                            </span>
                           </div>
                         </td>
-                      )}
-                    </tr>
-                  );
-                })
+                        {canModify && (
+                          <td className="py-3 px-4 text-center no-print">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                onClick={() => handleOpenEdit(s)}
+                                className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                                title="Edit Data"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setDeleteConfirmId(s.id)}
+                                className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                                title="Hapus Data"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                  {filteredSiswa.map((s, idx) => {
+                    const age = calculateAge(s.tanggal_lahir);
+                    return (
+                      <tr key={`print-${s.id}`} className="hidden print:table-row">
+                        <td className="py-2 px-3 text-center">{idx + 1}</td>
+                        <td className="py-2 px-3">
+                          <p className="font-bold">{s.nama}</p>
+                          <p className="text-[10px] font-mono">NISN: {s.nisn || '-'}</p>
+                        </td>
+                        <td className="py-2 px-3">
+                          {formatDateIndo(s.tanggal_lahir)} {age !== null ? `(${age} th)` : ''}
+                        </td>
+                        <td className="py-2 px-3">{s.alamat}</td>
+                        <td className="py-2 px-3">
+                          {s.nama_ayah} / {s.nama_ibu}
+                        </td>
+                        <td className="py-2 px-3">
+                          {s.lembaga_nama} ({s.jenjang || 'TK'} - Kec. {s.kecamatan_nama})
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </>
               )}
             </tbody>
           </table>
         </CardContent>
 
         {totalPages > 1 && (
-          <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+          <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 no-print">
             <span>
               Halaman <strong>{currentPage}</strong> dari{' '}
               <strong>{totalPages}</strong>

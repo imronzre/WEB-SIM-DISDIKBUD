@@ -14,6 +14,7 @@ import {
   Building2,
   Download,
   ArrowRight,
+  Printer,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -1153,6 +1154,17 @@ export default function DashboardPage() {
                   rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
                 >
                   Cetak Excel Rincian Lembaga
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => window.print()}
+                  className="w-full justify-between bg-slate-800 text-white border-slate-700 hover:bg-slate-700 no-print"
+                  leftIcon={<Printer className="w-3.5 h-3.5 text-amber-400" />}
+                  rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                >
+                  Cetak Ringkasan (PDF)
                 </Button>
                 <Link href="/laporan">
                   <Button

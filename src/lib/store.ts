@@ -1232,7 +1232,7 @@ export class AppDataStore {
             .from('activity_log')
             .select('*')
             .order('created_at', { ascending: false })
-            .limit(200),
+            .limit(500),
         ]);
 
         // Hitung jumlah siswa aktual & tanggal upload terakhir per lembaga_id

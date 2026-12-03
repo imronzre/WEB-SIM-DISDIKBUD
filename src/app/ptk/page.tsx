@@ -13,6 +13,7 @@ import {
     UploadCloud,
     CheckCircle2,
     AlertCircle,
+    Printer,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -108,6 +109,7 @@ function PTKContent() {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [uploadFileName, setUploadFileName] = useState('');
     const [uploadTargetLembagaId, setUploadTargetLembagaId] = useState('');
+    const [uploadMode, setUploadMode] = useState<'perbarui' | 'ganti_semua'>('perbarui');
     const [parsedPtkRows, setParsedPtkRows] = useState<ParsedPTKExcelRow[]>([]);
     const [isParsingFile, setIsParsingFile] = useState(false);
     const [isSavingUpload, setIsSavingUpload] = useState(false);
@@ -458,7 +460,7 @@ function PTKContent() {
                 validRows,
                 invalidCount,
                 targetId,
-                'perbarui',
+                uploadMode,
                 uploadFileName || 'Data_PTK_PAUDNI_Boyolali.xlsx',
                 currentUser
             );
@@ -620,8 +622,18 @@ function PTKContent() {
             }
             breadcrumbs={[{ label: 'Data PTK' }]}
         >
+            {/* Print Header */}
+            <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
+                <h2 className="text-lg font-bold uppercase">
+                    DAFTAR PENDIDIK &amp; TENAGA KEPENDIDIKAN (PTK) PAUDNI BOYOLALI
+                </h2>
+                <p className="text-xs text-slate-600">
+                    Dicetak oleh: {currentUser.nama} • Total: {filteredPTK.length} PTK
+                </p>
+            </div>
+
             {/* Top Action Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
                 <div>
                     <span className="text-xs font-semibold text-slate-500">
                         Ditemukan{' '}
@@ -638,6 +650,15 @@ function PTKContent() {
                         leftIcon={<Download className="w-4 h-4" />}
                     >
                         Ekspor Excel
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => window.print()}
+                        disabled={filteredPTK.length === 0}
+                        leftIcon={<Printer className="w-4 h-4" />}
+                    >
+                        Cetak / PDF
                     </Button>
 
                     {canModify && (
@@ -672,7 +693,7 @@ function PTKContent() {
             </div>
 
             {/* Filter Card */}
-            <Card className="mb-6">
+            <Card className="mb-6 no-print">
                 <CardContent className="p-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div>
@@ -781,7 +802,7 @@ function PTKContent() {
                                 <th className="py-3 px-4">No. WhatsApp Aktif</th>
                                 <th className="py-3 px-4">Lembaga</th>
                                 {canModify && (
-                                    <th className="py-3 px-4 text-center w-24">Aksi</th>
+                                    <th className="py-3 px-4 text-center w-24 no-print">Aksi</th>
                                 )}
                             </tr>
                         </thead>
@@ -802,89 +823,106 @@ function PTKContent() {
                                     </td>
                                 </tr>
                             ) : (
-                                paginatedPTK.map((p, idx) => (
-                                    <tr key={p.id} className="hover:bg-slate-50/80 transition">
-                                        <td className="py-3 px-4 text-center text-slate-400 font-medium">
-                                            {(currentPage - 1) * itemsPerPage + idx + 1}
-                                        </td>
-                                        <td className="py-3 px-4">
-                                            <p className="font-bold text-slate-900">{p.nama}</p>
-                                            <p className="text-[11px] text-slate-500 mt-0.5">
-                                                NUPTK:{' '}
-                                                {p.nuptk ? (
-                                                    <span className="font-mono text-blue-700 font-medium">
-                                                        {p.nuptk}
+                                <>
+                                    {paginatedPTK.map((p, idx) => (
+                                        <tr key={p.id} className="hover:bg-slate-50/80 transition print:hidden">
+                                            <td className="py-3 px-4 text-center text-slate-400 font-medium">
+                                                {(currentPage - 1) * itemsPerPage + idx + 1}
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <p className="font-bold text-slate-900">{p.nama}</p>
+                                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                                    NUPTK:{' '}
+                                                    {p.nuptk ? (
+                                                        <span className="font-mono text-blue-700 font-medium">
+                                                            {p.nuptk}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="italic text-slate-400">
+                                                            Opsional / Belum diisi
+                                                        </span>
+                                                    )}
+                                                </p>
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <Badge
+                                                    variant={
+                                                        p.jabatan === 'Kepala Sekolah' ? 'info' : 'default'
+                                                    }
+                                                >
+                                                    {p.jabatan}
+                                                </Badge>
+                                            </td>
+                                            <td className="py-3 px-4 text-slate-700 max-w-xs">
+                                                {p.alamat}
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <a
+                                                    href={formatWaLink(p.no_whatsapp)}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1.5 font-mono text-emerald-700 hover:underline font-medium"
+                                                >
+                                                    <Phone className="w-3.5 h-3.5" />
+                                                    {p.no_whatsapp}
+                                                </a>
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <p className="font-semibold text-slate-900 truncate max-w-[180px]">
+                                                    {p.lembaga_nama}
+                                                </p>
+                                                <div className="flex items-center gap-1.5 mt-0.5">
+                                                    <JenjangBadge jenjang={toValidJenjang(p.jenjang)} />
+                                                    <span className="text-[10px] text-slate-400">
+                                                        Kec. {p.kecamatan_nama}
                                                     </span>
-                                                ) : (
-                                                    <span className="italic text-slate-400">
-                                                        Opsional / Belum diisi
-                                                    </span>
-                                                )}
-                                            </p>
-                                        </td>
-                                        <td className="py-3 px-4">
-                                            <Badge
-                                                variant={
-                                                    p.jabatan === 'Kepala Sekolah' ? 'info' : 'default'
-                                                }
-                                            >
-                                                {p.jabatan}
-                                            </Badge>
-                                        </td>
-                                        <td className="py-3 px-4 text-slate-700 max-w-xs">
-                                            {p.alamat}
-                                        </td>
-                                        <td className="py-3 px-4">
-                                            <a
-                                                href={formatWaLink(p.no_whatsapp)}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="inline-flex items-center gap-1.5 font-mono text-emerald-700 hover:underline font-medium"
-                                            >
-                                                <Phone className="w-3.5 h-3.5" />
-                                                {p.no_whatsapp}
-                                            </a>
-                                        </td>
-                                        <td className="py-3 px-4">
-                                            <p className="font-semibold text-slate-900 truncate max-w-[180px]">
-                                                {p.lembaga_nama}
-                                            </p>
-                                            <div className="flex items-center gap-1.5 mt-0.5">
-                                                <JenjangBadge jenjang={toValidJenjang(p.jenjang)} />
-                                                <span className="text-[10px] text-slate-400">
-                                                    Kec. {p.kecamatan_nama}
-                                                </span>
-                                            </div>
-                                        </td>
-                                        {canModify && (
-                                            <td className="py-3 px-4 text-center">
-                                                <div className="flex items-center justify-center gap-1">
-                                                    <button
-                                                        onClick={() => handleOpenEdit(p)}
-                                                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                                                        title="Edit Data"
-                                                    >
-                                                        <Pencil className="w-3.5 h-3.5" />
-                                                    </button>
-                                                    <button
-                                                        onClick={() => setDeleteConfirmId(p.id)}
-                                                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                                                        title="Hapus Data"
-                                                    >
-                                                        <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
                                                 </div>
                                             </td>
-                                        )}
-                                    </tr>
-                                ))
+                                            {canModify && (
+                                                <td className="py-3 px-4 text-center no-print">
+                                                    <div className="flex items-center justify-center gap-1">
+                                                        <button
+                                                            onClick={() => handleOpenEdit(p)}
+                                                            className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                                                            title="Edit Data"
+                                                        >
+                                                            <Pencil className="w-3.5 h-3.5" />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => setDeleteConfirmId(p.id)}
+                                                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                                                            title="Hapus Data"
+                                                        >
+                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            )}
+                                        </tr>
+                                    ))}
+                                    {filteredPTK.map((p, idx) => (
+                                        <tr key={`print-${p.id}`} className="hidden print:table-row">
+                                            <td className="py-2 px-3 text-center">{idx + 1}</td>
+                                            <td className="py-2 px-3">
+                                                <p className="font-bold">{p.nama}</p>
+                                                <p className="text-[10px] font-mono">NUPTK: {p.nuptk || '-'}</p>
+                                            </td>
+                                            <td className="py-2 px-3">{p.jabatan}</td>
+                                            <td className="py-2 px-3">{p.alamat}</td>
+                                            <td className="py-2 px-3 font-mono">{p.no_whatsapp}</td>
+                                            <td className="py-2 px-3">
+                                                {p.lembaga_nama} (Kec. {p.kecamatan_nama})
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </>
                             )}
                         </tbody>
                     </table>
                 </CardContent>
 
                 {totalPages > 1 && (
-                    <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                    <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 no-print">
                         <span>
                             Halaman <strong>{currentPage}</strong> dari{' '}
                             <strong>{totalPages}</strong>
@@ -960,6 +998,42 @@ function PTKContent() {
                             )}
                         </div>
                     )}
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                        <label
+                            className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition ${uploadMode === 'perbarui'
+                                    ? 'border-blue-600 bg-blue-50/50 text-blue-900 font-semibold'
+                                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                                }`}
+                        >
+                            <input
+                                type="radio"
+                                name="ptkUploadMode"
+                                value="perbarui"
+                                checked={uploadMode === 'perbarui'}
+                                onChange={() => setUploadMode('perbarui')}
+                                className="text-blue-600"
+                            />
+                            <span>Perbarui / Tambah</span>
+                        </label>
+
+                        <label
+                            className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition ${uploadMode === 'ganti_semua'
+                                    ? 'border-rose-600 bg-rose-50/50 text-rose-900 font-semibold'
+                                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                                }`}
+                        >
+                            <input
+                                type="radio"
+                                name="ptkUploadMode"
+                                value="ganti_semua"
+                                checked={uploadMode === 'ganti_semua'}
+                                onChange={() => setUploadMode('ganti_semua')}
+                                className="text-rose-600"
+                            />
+                            <span>Ganti Semua PTK</span>
+                        </label>
+                    </div>
 
                     <div
                         onClick={() => fileInputRef.current?.click()}

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import * as XLSX from 'xlsx';
 import {
   School,
   Search,
@@ -10,6 +11,8 @@ import {
   MapPin,
   Phone,
   Eye,
+  Download,
+  Printer,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -203,32 +206,100 @@ export default function LembagaPage() {
     role === 'admin_dinas' ||
     (role === 'operator_sekolah' && Boolean(currentUser.lembaga_id));
 
+  const handleExportExcel = () => {
+    const rows = filteredList.map((lem, idx) => ({
+      No: idx + 1,
+      'Nama Lembaga': lem.nama,
+      NPSN: lem.npsn || '-',
+      Jenjang: lem.jenjang,
+      Status: lem.status,
+      Kecamatan: lem.kecamatan_nama || '-',
+      'Desa / Kelurahan': lem.desa || '-',
+      Alamat: lem.alamat || '-',
+      Kontak: lem.kontak || '-',
+      'Total Siswa': Number(lem.total_siswa ?? 0),
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 30 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 10 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 30 },
+      { wch: 16 },
+      { wch: 12 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Data Lembaga');
+    XLSX.writeFile(
+      wb,
+      `Data_Lembaga_PAUDNI_Boyolali_${new Date().toISOString().slice(0, 10)}.xlsx`
+    );
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
   return (
     <AppLayout
       title="Daftar Lembaga Pendidikan"
       subtitle="Data lembaga TK, KB, SPS, dan TPA se-Kabupaten Boyolali"
       breadcrumbs={[{ label: 'Lembaga' }]}
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+      <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
+        <h2 className="text-lg font-bold uppercase">
+          DAFTAR LEMBAGA PENDIDIKAN PAUDNI KAB. BOYOLALI
+        </h2>
+        <p className="text-xs text-slate-600">
+          Dicetak oleh: {currentUser.nama} • Total: {filteredList.length} Lembaga
+        </p>
+      </div>
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
         <div>
           <span className="text-xs font-semibold text-slate-500">
             Total <strong className="text-blue-700">{filteredList.length}</strong> lembaga terdaftar
           </span>
         </div>
 
-        {canAdd && (
+        <div className="flex flex-wrap items-center gap-2">
           <Button
-            variant="primary"
+            variant="outline"
             size="sm"
-            onClick={handleOpenAdd}
-            leftIcon={<Plus className="w-4 h-4" />}
+            onClick={handleExportExcel}
+            disabled={filteredList.length === 0}
+            leftIcon={<Download className="w-4 h-4" />}
           >
-            Tambah Lembaga Baru
+            Ekspor Excel
           </Button>
-        )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handlePrint}
+            disabled={filteredList.length === 0}
+            leftIcon={<Printer className="w-4 h-4" />}
+          >
+            Cetak / PDF
+          </Button>
+          {canAdd && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleOpenAdd}
+              leftIcon={<Plus className="w-4 h-4" />}
+            >
+              Tambah Lembaga Baru
+            </Button>
+          )}
+        </div>
       </div>
 
-      <Card className="mb-6">
+      <Card className="mb-6 no-print">
         <CardContent className="p-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -278,6 +349,8 @@ export default function LembagaPage() {
               >
                 <option value="all">Semua Jenjang</option>
                 <option value="TK">TK (Taman Kanak-Kanak)</option>
+                <option value="PAUD">PAUD</option>
+                <option value="Posyandu">Posyandu</option>
                 <option value="KB">KB (Kelompok Bermain)</option>
                 <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
                 <option value="TPA">TPA (Taman Penitipan Anak)</option>
