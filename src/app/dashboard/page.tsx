@@ -41,10 +41,10 @@ interface KecamatanRecapRow {
   totalSiswa: number;
 }
 
-function resolveOperatorSchool(
+async function resolveOperatorSchool(
   user: UserProfile,
   allLembaga: Lembaga[]
-): Lembaga | undefined {
+): Promise<Lembaga | undefined> {
   if (user.lembaga_id) {
     const byId = allLembaga.find(
       (item) => String(item.id) === String(user.lembaga_id)
@@ -99,7 +99,7 @@ function resolveOperatorSchool(
             ? 'TPA'
             : 'TK';
 
-    return AppDataStore.addLembaga({
+    return await AppDataStore.addLembaga({
       id: user.lembaga_id || undefined,
       nama: candidateSchoolName,
       kecamatan_id: detectedKecId,
@@ -122,7 +122,7 @@ export default function DashboardPage() {
 
   const lembagaSectionRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  const applyScopedDashboardData = async () => {
     let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
 
@@ -130,7 +130,7 @@ export default function DashboardPage() {
     const allLembaga = AppDataStore.getLembagaList();
 
     if (role === 'operator_sekolah') {
-      const resolvedSchool = resolveOperatorSchool(user, allLembaga);
+      const resolvedSchool = await resolveOperatorSchool(user, allLembaga);
       if (
         resolvedSchool &&
         (String(user.lembaga_id || '') !== String(resolvedSchool.id) ||
@@ -199,6 +199,15 @@ export default function DashboardPage() {
       setScopedKecamatan(allKec);
       setFocusedKec('all');
     }
+  };
+
+  useEffect(() => {
+    const init = async () => {
+      await applyScopedDashboardData();
+      await AppDataStore.syncFromSupabase();
+      await applyScopedDashboardData();
+    };
+    void init();
   }, []);
 
   const role = currentUser ? normalizeRole(currentUser.role) : 'admin_dinas';
@@ -955,8 +964,8 @@ export default function DashboardPage() {
                     className="bg-purple-600 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                          ? (stats.siswaKB / stats.totalSiswa) * 100
-                          : 0
+                        ? (stats.siswaKB / stats.totalSiswa) * 100
+                        : 0
                         }%`,
                     }}
                   />
@@ -973,8 +982,8 @@ export default function DashboardPage() {
                     className="bg-blue-600 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                          ? (stats.siswaTK / stats.totalSiswa) * 100
-                          : 0
+                        ? (stats.siswaTK / stats.totalSiswa) * 100
+                        : 0
                         }%`,
                     }}
                   />
@@ -991,8 +1000,8 @@ export default function DashboardPage() {
                     className="bg-amber-500 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                          ? (stats.siswaSPS / stats.totalSiswa) * 100
-                          : 0
+                        ? (stats.siswaSPS / stats.totalSiswa) * 100
+                        : 0
                         }%`,
                     }}
                   />
@@ -1009,8 +1018,8 @@ export default function DashboardPage() {
                     className="bg-emerald-600 h-2.5 rounded-full"
                     style={{
                       width: `${stats.totalSiswa > 0
-                          ? (stats.siswaTPA / stats.totalSiswa) * 100
-                          : 0
+                        ? (stats.siswaTPA / stats.totalSiswa) * 100
+                        : 0
                         }%`,
                     }}
                   />

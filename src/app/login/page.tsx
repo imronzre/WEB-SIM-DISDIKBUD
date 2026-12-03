@@ -111,7 +111,7 @@ export default function LoginPage() {
           (profile?.lembaga_nama ?? meta.lembaga_nama ?? localSaved?.lembaga_nama) ?? null;
 
         if (resolvedRole === 'operator_sekolah' && resolvedLemNama) {
-          const school = AppDataStore.addLembaga({
+          const school = await AppDataStore.addLembaga({
             id: resolvedLemId || undefined,
             nama: resolvedLemNama,
             kecamatan_id: resolvedKecId,
@@ -123,7 +123,7 @@ export default function LoginPage() {
           resolvedKecNama = (resolvedKecNama || school.kecamatan_nama) ?? null;
         }
 
-        AppDataStore.setCurrentUser({
+        await AppDataStore.setCurrentUser({
           id: data.user.id,
           email: data.user.email || cleanEmail,
           nama: resolvedNama,
@@ -134,6 +134,7 @@ export default function LoginPage() {
           lembaga_nama: resolvedLemNama ?? null,
         });
 
+        await AppDataStore.syncFromSupabase();
         router.push('/dashboard');
         return;
       }
@@ -154,10 +155,11 @@ export default function LoginPage() {
         return;
       }
 
-      AppDataStore.setCurrentUser({
+      await AppDataStore.setCurrentUser({
         ...matchedProfile,
         role: selectedRole,
       });
+      await AppDataStore.syncFromSupabase();
       router.push('/dashboard');
     } catch {
       setErrorMsg('Terjadi kesalahan saat memproses login.');

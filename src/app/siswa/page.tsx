@@ -37,10 +37,10 @@ import {
 
 const VALID_JENJANG = ['TK', 'KB', 'SPS', 'TPA'];
 
-function resolveOperatorSchool(
+async function resolveOperatorSchool(
   user: UserProfile,
   allLembaga: Lembaga[]
-): Lembaga | undefined {
+): Promise<Lembaga | undefined> {
   if (user.lembaga_id) {
     const byId = allLembaga.find(
       (item) => String(item.id) === String(user.lembaga_id)
@@ -95,7 +95,7 @@ function resolveOperatorSchool(
             ? 'TPA'
             : 'TK';
 
-    return AppDataStore.addLembaga({
+    return await AppDataStore.addLembaga({
       id: user.lembaga_id || undefined,
       nama: candidateSchoolName,
       kecamatan_id: detectedKecId,
@@ -158,8 +158,9 @@ function SiswaContent() {
   const [formNamaIbu, setFormNamaIbu] = useState('');
   const [formLembagaId, setFormLembagaId] = useState('');
   const [formError, setFormError] = useState('');
+  const [isSavingForm, setIsSavingForm] = useState(false);
 
-  const loadData = () => {
+  const loadData = async () => {
     let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
 
@@ -168,7 +169,7 @@ function SiswaContent() {
     const allSiswa = AppDataStore.getSiswaList();
 
     if (role === 'operator_sekolah') {
-      const resolvedSchool = resolveOperatorSchool(user, allLembaga);
+      const resolvedSchool = await resolveOperatorSchool(user, allLembaga);
       const ownLembagaId = resolvedSchool
         ? String(resolvedSchool.id)
         : user.lembaga_id
@@ -280,7 +281,12 @@ function SiswaContent() {
   };
 
   useEffect(() => {
-    loadData();
+    const init = async () => {
+      await loadData();
+      await AppDataStore.syncFromSupabase();
+      await loadData();
+    };
+    void init();
   }, [preselectedLembaga, preselectedKecamatan, preselectedJenjang]);
 
   if (!currentUser) return null;
@@ -379,8 +385,8 @@ function SiswaContent() {
     URL.revokeObjectURL(url);
   };
 
-  const handleOpenUploadModal = () => {
-    loadData();
+  const handleOpenUploadModal = async () => {
+    await loadData();
     setUploadFeedback('');
     setParsedRows([]);
     setUploadFileName('');
@@ -430,7 +436,7 @@ function SiswaContent() {
     URL.revokeObjectURL(url);
   };
 
-  const handleSaveUploadedSiswa = () => {
+  const handleSaveUploadedSiswa = async () => {
     setUploadFeedback('');
 
     let targetId =
@@ -444,7 +450,7 @@ function SiswaContent() {
         : String(uploadTargetLembagaId || lembagaList[0]?.id || '').trim();
 
     if (!targetId && role === 'operator_sekolah') {
-      const ensuredSchool = resolveOperatorSchool(
+      const ensuredSchool = await resolveOperatorSchool(
         currentUser,
         AppDataStore.getLembagaList()
       );
@@ -470,7 +476,7 @@ function SiswaContent() {
 
     setIsSavingUpload(true);
     try {
-      const res = AppDataStore.bulkUpsertSiswa(
+      const res = await AppDataStore.bulkUpsertSiswa(
         validRows,
         invalidCount,
         targetId,
@@ -484,7 +490,7 @@ function SiswaContent() {
       setUploadFileName('');
       setUploadFeedback('');
       setCurrentPage(1);
-      loadData();
+      await loadData();
 
       alert(
         `Berhasil menyimpan ${res.successCount} data siswa (${res.insertedCount} baru, ${res.updatedCount} diperbarui).`
@@ -538,7 +544,7 @@ function SiswaContent() {
     setIsModalOpen(true);
   };
 
-  const handleSaveSiswa = (e: React.FormEvent) => {
+  const handleSaveSiswa = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
@@ -572,8 +578,9 @@ function SiswaContent() {
       return;
     }
 
+    setIsSavingForm(true);
     try {
-      AppDataStore.saveSiswa(
+      await AppDataStore.saveSiswa(
         {
           id: editingSiswa ? editingSiswa.id : undefined,
           nisn: formNisn.trim() || null,
@@ -588,13 +595,15 @@ function SiswaContent() {
       );
 
       setIsModalOpen(false);
-      loadData();
+      await loadData();
     } catch (err: any) {
       setFormError(err.message || 'Gagal menyimpan data siswa.');
+    } finally {
+      setIsSavingForm(false);
     }
   };
 
-  const handleDeleteSiswa = (id: string) => {
+  const handleDeleteSiswa = async (id: string) => {
     const targetSiswa = siswaList.find((item) => item.id === id);
     if (
       role === 'operator_sekolah' &&
@@ -608,9 +617,9 @@ function SiswaContent() {
       return;
     }
 
-    if (AppDataStore.deleteSiswa(id, currentUser)) {
+    if (await AppDataStore.deleteSiswa(id, currentUser)) {
       setDeleteConfirmId(null);
-      loadData();
+      await loadData();
     }
   };
 
@@ -1004,8 +1013,8 @@ function SiswaContent() {
             <div className="grid grid-cols-2 gap-2">
               <label
                 className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer ${uploadMode === 'perbarui'
-                    ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold'
-                    : 'border-slate-200 text-slate-600'
+                  ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold'
+                  : 'border-slate-200 text-slate-600'
                   }`}
               >
                 <input
@@ -1018,8 +1027,8 @@ function SiswaContent() {
               </label>
               <label
                 className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer ${uploadMode === 'ganti_semua'
-                    ? 'border-rose-600 bg-rose-50 text-rose-900 font-semibold'
-                    : 'border-slate-200 text-slate-600'
+                  ? 'border-rose-600 bg-rose-50 text-rose-900 font-semibold'
+                  : 'border-slate-200 text-slate-600'
                   }`}
               >
                 <input
@@ -1289,8 +1298,13 @@ function SiswaContent() {
             >
               Batal
             </Button>
-            <Button type="submit" variant="primary" size="sm">
-              Simpan Data Siswa
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={isSavingForm}
+            >
+              {isSavingForm ? 'Menyimpan...' : 'Simpan Data Siswa'}
             </Button>
           </div>
         </form>

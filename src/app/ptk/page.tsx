@@ -44,10 +44,10 @@ function toValidJenjang(val?: string | null): Jenjang {
     return 'TK';
 }
 
-function resolveOperatorSchool(
+async function resolveOperatorSchool(
     user: UserProfile,
     allLembaga: Lembaga[]
-): Lembaga | undefined {
+): Promise<Lembaga | undefined> {
     if (user.lembaga_id) {
         const byId = allLembaga.find(
             (item) => String(item.id) === String(user.lembaga_id)
@@ -102,7 +102,7 @@ function resolveOperatorSchool(
                         ? 'TPA'
                         : 'TK';
 
-        return AppDataStore.addLembaga({
+        return await AppDataStore.addLembaga({
             id: user.lembaga_id || undefined,
             nama: candidateSchoolName,
             kecamatan_id: detectedKecId,
@@ -169,8 +169,9 @@ function PTKContent() {
     const [formNoWa, setFormNoWa] = useState('');
     const [formLembagaId, setFormLembagaId] = useState('');
     const [formError, setFormError] = useState('');
+    const [isSavingForm, setIsSavingForm] = useState(false);
 
-    const loadData = () => {
+    const loadData = async () => {
         let user = AppDataStore.getCurrentUser();
         const role = normalizeRole(user.role);
 
@@ -179,7 +180,7 @@ function PTKContent() {
         const allPTK = AppDataStore.getPTKList();
 
         if (role === 'operator_sekolah') {
-            const resolvedSchool = resolveOperatorSchool(user, allLembaga);
+            const resolvedSchool = await resolveOperatorSchool(user, allLembaga);
             const ownLembagaId = resolvedSchool
                 ? String(resolvedSchool.id)
                 : user.lembaga_id
@@ -214,10 +215,15 @@ function PTKContent() {
 
             setCurrentUser(user);
 
+            const refreshedLembaga = AppDataStore.getLembagaList();
             const ownLembaga = resolvedSchool
-                ? [resolvedSchool]
+                ? refreshedLembaga.filter(
+                    (item) =>
+                        String(item.id) === String(resolvedSchool.id) ||
+                        (item.nama ?? '').trim().toLowerCase() === ownSchoolName
+                )
                 : ownLembagaId
-                    ? allLembaga.filter((item) => String(item.id) === ownLembagaId)
+                    ? refreshedLembaga.filter((item) => String(item.id) === ownLembagaId)
                     : [];
             const ownKecId = resolvedSchool?.kecamatan_id
                 ? String(resolvedSchool.kecamatan_id)
@@ -226,7 +232,7 @@ function PTKContent() {
                     : '';
 
             setLembagaList(ownLembaga);
-            setUploadTargetLembagaId(ownLembagaId);
+            setUploadTargetLembagaId(ownLembagaId || String(ownLembaga[0]?.id || ''));
             setKecamatanList(
                 ownKecId
                     ? allKecamatan.filter((k) => String(k.id) === ownKecId)
@@ -308,7 +314,12 @@ function PTKContent() {
     };
 
     useEffect(() => {
-        loadData();
+        const init = async () => {
+            await loadData();
+            await AppDataStore.syncFromSupabase();
+            await loadData();
+        };
+        void init();
     }, [preselectedLembaga, preselectedKecamatan]);
 
     if (!currentUser) return null;
@@ -422,8 +433,8 @@ function PTKContent() {
         URL.revokeObjectURL(url);
     };
 
-    const handleOpenUploadModal = () => {
-        loadData();
+    const handleOpenUploadModal = async () => {
+        await loadData();
         setUploadFeedback('');
         setParsedPtkRows([]);
         setUploadFileName('');
@@ -473,7 +484,7 @@ function PTKContent() {
         URL.revokeObjectURL(url);
     };
 
-    const handleSaveUploadedPTK = () => {
+    const handleSaveUploadedPTK = async () => {
         setUploadFeedback('');
 
         let targetId =
@@ -487,7 +498,7 @@ function PTKContent() {
                 : String(uploadTargetLembagaId || lembagaList[0]?.id || '').trim();
 
         if (!targetId && role === 'operator_sekolah') {
-            const ensuredSchool = resolveOperatorSchool(
+            const ensuredSchool = await resolveOperatorSchool(
                 currentUser,
                 AppDataStore.getLembagaList()
             );
@@ -513,7 +524,7 @@ function PTKContent() {
         try {
             let savedCount = 0;
             for (const row of validRows) {
-                AppDataStore.savePTK(
+                await AppDataStore.savePTK(
                     {
                         nama: row.nama,
                         nuptk: row.nuptk || null,
@@ -532,7 +543,7 @@ function PTKContent() {
             setUploadFileName('');
             setUploadFeedback('');
             setCurrentPage(1);
-            loadData();
+            await loadData();
             alert(`Berhasil menyimpan ${savedCount} data PTK.`);
         } catch (err: any) {
             setUploadFeedback(err?.message || 'Gagal menyimpan data Excel PTK.');
@@ -541,8 +552,8 @@ function PTKContent() {
         }
     };
 
-    const handleOpenAdd = () => {
-        loadData();
+    const handleOpenAdd = async () => {
+        await loadData();
         setEditingPTK(null);
         setFormNama('');
         setFormNuptk('');
@@ -584,7 +595,7 @@ function PTKContent() {
         setIsModalOpen(true);
     };
 
-    const handleSavePTK = (e: React.FormEvent) => {
+    const handleSavePTK = async (e: React.FormEvent) => {
         e.preventDefault();
         setFormError('');
 
@@ -599,7 +610,7 @@ function PTKContent() {
                 : String(formLembagaId || '').trim();
 
         if (!targetLembagaId && role === 'operator_sekolah') {
-            const ensuredSchool = resolveOperatorSchool(
+            const ensuredSchool = await resolveOperatorSchool(
                 currentUser,
                 AppDataStore.getLembagaList()
             );
@@ -634,8 +645,9 @@ function PTKContent() {
             return;
         }
 
+        setIsSavingForm(true);
         try {
-            AppDataStore.savePTK(
+            await AppDataStore.savePTK(
                 {
                     id: editingPTK ? editingPTK.id : undefined,
                     nama: formNama.trim(),
@@ -649,16 +661,18 @@ function PTKContent() {
             );
 
             setIsModalOpen(false);
-            loadData();
+            await loadData();
         } catch (err: any) {
             setFormError(err.message || 'Gagal menyimpan data PTK.');
+        } finally {
+            setIsSavingForm(false);
         }
     };
 
-    const handleDeletePTK = (id: string) => {
-        if (AppDataStore.deletePTK(id, currentUser)) {
+    const handleDeletePTK = async (id: string) => {
+        if (await AppDataStore.deletePTK(id, currentUser)) {
             setDeleteConfirmId(null);
-            loadData();
+            await loadData();
         }
     };
 
@@ -1264,8 +1278,13 @@ function PTKContent() {
                         >
                             Batal
                         </Button>
-                        <Button type="submit" variant="primary" size="sm">
-                            Simpan Data PTK
+                        <Button
+                            type="submit"
+                            variant="primary"
+                            size="sm"
+                            disabled={isSavingForm}
+                        >
+                            {isSavingForm ? 'Menyimpan...' : 'Simpan Data PTK'}
                         </Button>
                     </div>
                 </form>
