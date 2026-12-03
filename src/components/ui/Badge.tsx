@@ -1,49 +1,82 @@
+'use client';
+
 import React from 'react';
-import { cn } from '@/lib/utils';
 import { Jenjang } from '@/lib/types';
 
-interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
-  variant?: 'default' | 'success' | 'warning' | 'danger' | 'info' | 'purple';
+export type BadgeVariant =
+  | 'default'
+  | 'info'
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'purple';
+
+export interface BadgeProps {
+  children: React.ReactNode;
+  variant?: BadgeVariant;
+  className?: string;
 }
 
 export const Badge: React.FC<BadgeProps> = ({
   children,
-  className,
   variant = 'default',
-  ...props
+  className = '',
 }) => {
-  const variants = {
-    default: 'bg-slate-100 text-slate-700 border-slate-200',
-    success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    warning: 'bg-amber-50 text-amber-700 border-amber-200',
-    danger: 'bg-rose-50 text-rose-700 border-rose-200',
-    info: 'bg-blue-50 text-blue-700 border-blue-200',
-    purple: 'bg-purple-50 text-purple-700 border-purple-200',
+  const styles: Record<BadgeVariant, string> = {
+    default: 'bg-slate-100 text-slate-700',
+    info: 'bg-blue-100 text-blue-700',
+    success: 'bg-emerald-100 text-emerald-700',
+    warning: 'bg-amber-100 text-amber-800',
+    danger: 'bg-rose-100 text-rose-700',
+    purple: 'bg-purple-100 text-purple-700',
   };
 
   return (
     <span
-      className={cn(
-        'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border',
-        variants[variant],
-        className
-      )}
-      {...props}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${styles[variant]} ${className}`.trim()}
     >
       {children}
     </span>
   );
 };
 
-export const JenjangBadge: React.FC<{ jenjang: Jenjang }> = ({ jenjang }) => {
-  if (jenjang === 'TK') {
-    return <Badge variant="info">TK</Badge>;
+export interface JenjangBadgeProps {
+  jenjang?: Jenjang | string | null;
+  className?: string;
+}
+
+export const JenjangBadge: React.FC<JenjangBadgeProps> = ({
+  jenjang,
+  className = '',
+}) => {
+  const value = (jenjang ?? 'TK').toString();
+  const upper = value.toUpperCase();
+
+  if (upper === 'TK') {
+    return (
+      <Badge variant="info" className={className}>
+        TK
+      </Badge>
+    );
   }
-  if (jenjang === 'KB') {
-    return <Badge variant="purple">KB</Badge>;
+  if (upper === 'KB' || upper === 'PAUD') {
+    return (
+      <Badge variant="purple" className={className}>
+        {upper}
+      </Badge>
+    );
   }
-  if (jenjang === 'SPS') {
-    return <Badge variant="warning">SPS</Badge>;
+  if (upper === 'TPA') {
+    return (
+      <Badge variant="success" className={className}>
+        TPA
+      </Badge>
+    );
   }
-  return <Badge variant="success">TPA</Badge>;
+
+  return (
+    <Badge variant="warning" className={className}>
+      {value}
+    </Badge>
+  );
 };

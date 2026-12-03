@@ -40,6 +40,7 @@ export default function LembagaPage() {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLembaga, setEditingLembaga] = useState<Lembaga | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Form Fields
   const [formNama, setFormNama] = useState('');
@@ -60,22 +61,27 @@ export default function LembagaPage() {
 
     let l = AppDataStore.getLembagaList();
     if (role === 'admin_kecamatan' && user.kecamatan_id) {
-      l = l.filter((item) => item.kecamatan_id === user.kecamatan_id);
-      setSelectedKec(user.kecamatan_id);
+      const kecId = String(user.kecamatan_id);
+      l = l.filter((item) => String(item.kecamatan_id ?? '') === kecId);
+      setSelectedKec(kecId);
     } else if (role === 'operator_sekolah' && user.lembaga_id) {
-      l = l.filter((item) => item.id === user.lembaga_id);
+      const lemId = String(user.lembaga_id);
+      l = l.filter((item) => String(item.id) === lemId);
     }
     setLembagaList(l);
 
     const k = AppDataStore.getKecamatan();
     setKecamatanList(k);
-    if (!formKecamatanId && k.length > 0) {
-      setFormKecamatanId(k[0].id);
-    }
+    setFormKecamatanId((prev) => prev || (k[0]?.id ? String(k[0].id) : ''));
   };
 
   useEffect(() => {
-    loadData();
+    const init = async () => {
+      loadData();
+      await AppDataStore.syncFromSupabase();
+      loadData();
+    };
+    void init();
   }, []);
 
   if (!currentUser) return null;
@@ -84,7 +90,9 @@ export default function LembagaPage() {
 
   // Filtered List
   const filteredList = lembagaList.filter((l) => {
-    if (selectedKec !== 'all' && l.kecamatan_id !== selectedKec) return false;
+    if (selectedKec !== 'all' && String(l.kecamatan_id ?? '') !== String(selectedKec)) {
+      return false;
+    }
     if (selectedJenjang !== 'all' && l.jenjang !== selectedJenjang) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
@@ -103,7 +111,7 @@ export default function LembagaPage() {
     setFormNama('');
     setFormNpsn('');
     setFormJenjang('TK');
-    setFormKecamatanId(kecamatanList[0]?.id || '');
+    setFormKecamatanId(kecamatanList[0]?.id ? String(kecamatanList[0].id) : '');
     setFormDesa('');
     setFormAlamat('');
     setFormStatus('Swasta');
@@ -118,7 +126,7 @@ export default function LembagaPage() {
     setFormNama(lem.nama);
     setFormNpsn(lem.npsn || '');
     setFormJenjang(lem.jenjang);
-    setFormKecamatanId(lem.kecamatan_id);
+    setFormKecamatanId(lem.kecamatan_id ? String(lem.kecamatan_id) : '');
     setFormDesa(lem.desa);
     setFormAlamat(lem.alamat);
     setFormStatus(lem.status);
@@ -130,6 +138,7 @@ export default function LembagaPage() {
 
   const handleSaveLembaga = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setFormError('');
 
     if (!formNama.trim()) {
@@ -146,7 +155,7 @@ export default function LembagaPage() {
       nama: formNama.trim(),
       npsn: formNpsn.trim() || null,
       jenjang: formJenjang,
-      kecamatan_id: formKecamatanId,
+      kecamatan_id: formKecamatanId || null,
       desa: formDesa.trim(),
       alamat: formAlamat.trim(),
       status: formStatus,
@@ -154,10 +163,10 @@ export default function LembagaPage() {
       aktif: formAktif,
     };
 
+    setIsSaving(true);
     try {
-      AppDataStore.saveLembaga(payload, currentUser);
+      await AppDataStore.saveLembaga(payload, currentUser);
 
-      // Kirim juga ke API Supabase di background
       fetch('/api/lembaga', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -171,6 +180,8 @@ export default function LembagaPage() {
       loadData();
     } catch (err: any) {
       setFormError(err.message || 'Gagal menyimpan profil lembaga.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -182,10 +193,9 @@ export default function LembagaPage() {
   return (
     <AppLayout
       title="Daftar Lembaga Pendidikan"
-      subtitle="Data lembaga TK, PAUD, dan Posyandu se-Kabupaten Boyolali"
+      subtitle="Data lembaga TK, KB, SPS, dan TPA se-Kabupaten Boyolali"
       breadcrumbs={[{ label: 'Lembaga' }]}
     >
-      {/* Top Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <span className="text-xs font-semibold text-slate-500">
@@ -205,11 +215,9 @@ export default function LembagaPage() {
         )}
       </div>
 
-      {/* Filter Card */}
       <Card className="mb-6">
         <CardContent className="p-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* Search */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Pencarian Lembaga / NPSN / Desa
@@ -226,7 +234,6 @@ export default function LembagaPage() {
               </div>
             </div>
 
-            {/* Filter Kecamatan */}
             {role === 'admin_dinas' && (
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -247,7 +254,6 @@ export default function LembagaPage() {
               </div>
             )}
 
-            {/* Filter Jenjang */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Jenjang Pendidikan
@@ -268,7 +274,6 @@ export default function LembagaPage() {
         </CardContent>
       </Card>
 
-      {/* Grid Lembaga Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredList.length === 0 ? (
           <div className="col-span-full py-12 text-center text-slate-400 bg-white rounded-xl border border-slate-200">
@@ -286,8 +291,8 @@ export default function LembagaPage() {
                   <JenjangBadge jenjang={lem.jenjang} />
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${lem.status === 'Negeri'
-                      ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                      : 'bg-slate-100 text-slate-700 border border-slate-200'
+                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                        : 'bg-slate-100 text-slate-700 border border-slate-200'
                       }`}
                   >
                     {lem.status}
@@ -337,7 +342,6 @@ export default function LembagaPage() {
                 </div>
               </CardContent>
 
-              {/* Action Footer */}
               <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
                 <Link href={`/siswa?lembaga_id=${lem.id}`}>
                   <Button
@@ -367,7 +371,6 @@ export default function LembagaPage() {
         )}
       </div>
 
-      {/* Modal Form Tambah / Edit Lembaga */}
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
@@ -420,8 +423,9 @@ export default function LembagaPage() {
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
               >
                 <option value="TK">Taman Kanak-Kanak (TK)</option>
-                <option value="PAUD">PAUD / Kelompok Bermain</option>
-                <option value="Posyandu">Posyandu</option>
+                <option value="KB">KB (Kelompok Bermain)</option>
+                <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
+                <option value="TPA">TPA (Taman Penitipan Anak)</option>
               </select>
             </div>
 
@@ -511,8 +515,8 @@ export default function LembagaPage() {
             >
               Batal
             </Button>
-            <Button type="submit" variant="primary" size="sm">
-              Simpan Profil Lembaga
+            <Button type="submit" variant="primary" size="sm" disabled={isSaving}>
+              {isSaving ? 'Menyimpan...' : 'Simpan Profil Lembaga'}
             </Button>
           </div>
         </form>

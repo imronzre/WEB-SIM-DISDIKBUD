@@ -76,6 +76,7 @@ export default function UnggahSiswaPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [parsedRows, setParsedRows] = useState<ParsedExcelRow[]>([]);
   const [uploadMode, setUploadMode] = useState<'perbarui' | 'ganti_semua'>('perbarui');
 
@@ -88,7 +89,7 @@ export default function UnggahSiswaPage() {
     insertedCount: number;
   } | null>(null);
 
-  const loadData = () => {
+  const loadData = async () => {
     const user = AppDataStore.getCurrentUser();
     setCurrentUser(user);
     const role = normalizeRole(user.role);
@@ -106,8 +107,8 @@ export default function UnggahSiswaPage() {
         ownLembaga = allLembaga.filter(
           (item) => item.nama.trim().toLowerCase() === fallback.nama.toLowerCase()
         );
-        if (ownLembaga.length === 0 && typeof (AppDataStore as any).addLembaga === 'function') {
-          const added = (AppDataStore as any).addLembaga({
+        if (ownLembaga.length === 0 && typeof AppDataStore.addLembaga === 'function') {
+          const added = await AppDataStore.addLembaga({
             id: fallback.id,
             nama: fallback.nama,
             kecamatan_id: fallback.kecamatan_id,
@@ -150,7 +151,12 @@ export default function UnggahSiswaPage() {
   };
 
   useEffect(() => {
-    loadData();
+    const init = async () => {
+      await loadData();
+      await AppDataStore.syncFromSupabase();
+      await loadData();
+    };
+    void init();
   }, []);
 
   if (!currentUser) return null;
@@ -224,30 +230,14 @@ export default function UnggahSiswaPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleCommitUpload = () => {
+  const handleCommitUpload = async () => {
+    if (isSaving) return;
+
     const fallback = getFallbackSchoolForOperator(currentUser);
     let effectiveLembagaId =
       role === 'operator_sekolah'
         ? String(lembagaList[0]?.id || targetLembagaId || fallback?.id || '')
         : targetLembagaId;
-
-    if (role === 'operator_sekolah' && fallback && typeof (AppDataStore as any).addLembaga === 'function') {
-      const ensuredSchool = (AppDataStore as any).addLembaga({
-        id: effectiveLembagaId || fallback.id,
-        nama: fallback.nama,
-        kecamatan_id: fallback.kecamatan_id,
-        kecamatan_nama: fallback.kecamatan_nama,
-        jenjang: 'TK',
-      });
-      if (ensuredSchool?.id) {
-        effectiveLembagaId = String(ensuredSchool.id);
-      }
-    }
-
-    if (!effectiveLembagaId) {
-      alert('Lembaga tujuan belum terhubung dengan akun ini. Hubungi Admin Dinas.');
-      return;
-    }
 
     if (uploadMode === 'ganti_semua' && !showReplaceModal) {
       setShowReplaceModal(true);
@@ -262,19 +252,38 @@ export default function UnggahSiswaPage() {
       return;
     }
 
-    const enrichedUser: UserProfile =
-      role === 'operator_sekolah' && fallback
-        ? {
-          ...currentUser,
-          lembaga_id: effectiveLembagaId,
-          lembaga_nama: currentUser.lembaga_nama || fallback.nama,
-          kecamatan_id: currentUser.kecamatan_id || fallback.kecamatan_id,
-          kecamatan_nama: currentUser.kecamatan_nama || fallback.kecamatan_nama,
-        }
-        : currentUser;
-
+    setIsSaving(true);
     try {
-      const res = AppDataStore.bulkUpsertSiswa(
+      if (role === 'operator_sekolah' && fallback && typeof AppDataStore.addLembaga === 'function') {
+        const ensuredSchool = await AppDataStore.addLembaga({
+          id: effectiveLembagaId || fallback.id,
+          nama: fallback.nama,
+          kecamatan_id: fallback.kecamatan_id,
+          kecamatan_nama: fallback.kecamatan_nama,
+          jenjang: 'TK',
+        });
+        if (ensuredSchool?.id) {
+          effectiveLembagaId = String(ensuredSchool.id);
+        }
+      }
+
+      if (!effectiveLembagaId) {
+        alert('Lembaga tujuan belum terhubung dengan akun ini. Hubungi Admin Dinas.');
+        return;
+      }
+
+      const enrichedUser: UserProfile =
+        role === 'operator_sekolah' && fallback
+          ? {
+            ...currentUser,
+            lembaga_id: effectiveLembagaId,
+            lembaga_nama: currentUser.lembaga_nama || fallback.nama,
+            kecamatan_id: currentUser.kecamatan_id || fallback.kecamatan_id,
+            kecamatan_nama: currentUser.kecamatan_nama || fallback.kecamatan_nama,
+          }
+          : currentUser;
+
+      const res = await AppDataStore.bulkUpsertSiswa(
         validRows,
         invalidCount,
         effectiveLembagaId,
@@ -289,9 +298,11 @@ export default function UnggahSiswaPage() {
       setParsedRows([]);
       setFileName('');
       if (fileInputRef.current) fileInputRef.current.value = '';
-      loadData();
+      await loadData();
     } catch (err: any) {
       alert(`Gagal menyimpan data: ${err.message}`);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -427,8 +438,8 @@ export default function UnggahSiswaPage() {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <label
                   className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition ${uploadMode === 'perbarui'
-                      ? 'border-blue-600 bg-blue-50/50 text-blue-900 font-semibold'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    ? 'border-blue-600 bg-blue-50/50 text-blue-900 font-semibold'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                     }`}
                 >
                   <input
@@ -444,8 +455,8 @@ export default function UnggahSiswaPage() {
 
                 <label
                   className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition ${uploadMode === 'ganti_semua'
-                      ? 'border-rose-600 bg-rose-50/50 text-rose-900 font-semibold'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    ? 'border-rose-600 bg-rose-50/50 text-rose-900 font-semibold'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                     }`}
                 >
                   <input
@@ -566,11 +577,11 @@ export default function UnggahSiswaPage() {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={validCount === 0}
+                disabled={validCount === 0 || isSaving}
                 onClick={handleCommitUpload}
                 leftIcon={<FileCheck className="w-4 h-4" />}
               >
-                Simpan {validCount} Data Valid
+                {isSaving ? 'Menyimpan...' : `Simpan ${validCount} Data Valid`}
               </Button>
             </div>
           </div>
@@ -706,6 +717,7 @@ export default function UnggahSiswaPage() {
             <Button
               variant="outline"
               size="sm"
+              disabled={isSaving}
               onClick={() => setShowReplaceModal(false)}
             >
               Batalkan
@@ -713,9 +725,10 @@ export default function UnggahSiswaPage() {
             <Button
               variant="danger"
               size="sm"
+              disabled={isSaving}
               onClick={handleCommitUpload}
             >
-              Saya Yakin, Ganti Semua Data
+              {isSaving ? 'Memproses...' : 'Saya Yakin, Ganti Semua Data'}
             </Button>
           </div>
         </div>

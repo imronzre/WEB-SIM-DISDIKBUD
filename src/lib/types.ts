@@ -6,11 +6,9 @@ export type Role =
   | 'kecamatan'
   | 'lembaga';
 
-export type Jenjang = 'TK' | 'KB' | 'SPS' | 'TPA';
+export type Jenjang = 'TK' | 'KB' | 'SPS' | 'TPA' | 'PAUD' | 'Posyandu';
 
 export type StatusLembaga = 'Negeri' | 'Swasta';
-
-export type JabatanPTK = 'Kepala Sekolah' | 'Guru';
 
 export function normalizeRole(role: string): 'admin_dinas' | 'admin_kecamatan' | 'operator_sekolah' {
   if (role === 'admin' || role === 'admin_dinas') return 'admin_dinas';
@@ -31,8 +29,8 @@ export interface Lembaga {
   nama: string;
   npsn?: string | null;
   jenjang: Jenjang;
-  kecamatan_id: string;
-  kecamatan_nama?: string;
+  kecamatan_id?: string | null;
+  kecamatan_nama?: string | null;
   desa: string;
   alamat: string;
   status: StatusLembaga;
@@ -60,7 +58,7 @@ export interface Siswa {
   id: string;
   nisn?: string | null;
   nama: string;
-  tanggal_lahir: string; // YYYY-MM-DD
+  tanggal_lahir: string;
   alamat: string;
   nama_ayah: string;
   nama_ibu: string;
@@ -77,13 +75,13 @@ export interface PTK {
   id: string;
   nama: string;
   nuptk?: string | null;
-  jabatan: JabatanPTK | string;
+  jabatan: 'Kepala Sekolah' | 'Guru' | string;
   alamat: string;
   no_whatsapp: string;
   lembaga_id: string;
   lembaga_nama?: string;
-  jenjang?: Jenjang | string;
-  kecamatan_id: string;
+  jenjang?: Jenjang;
+  kecamatan_id?: string;
   kecamatan_nama?: string;
   created_at?: string;
   updated_at?: string;

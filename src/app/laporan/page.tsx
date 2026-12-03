@@ -19,10 +19,10 @@ import {
 import { formatDateIndo, calculateAge } from '@/lib/utils';
 import { exportSiswaToExcel } from '@/lib/excel';
 
-function resolveOperatorSchool(
+async function resolveOperatorSchool(
   user: UserProfile,
   allLembaga: Lembaga[]
-): Lembaga | undefined {
+): Promise<Lembaga | undefined> {
   if (user.lembaga_id) {
     const byId = allLembaga.find(
       (item) => String(item.id) === String(user.lembaga_id)
@@ -53,7 +53,7 @@ function resolveOperatorSchool(
     );
     if (existingAmpel) return existingAmpel;
 
-    return AppDataStore.addLembaga({
+    return await AppDataStore.addLembaga({
       id: user.lembaga_id || 'lem-ampel',
       nama: user.lembaga_nama || 'TK Negeri Pembina Ampel',
       kecamatan_id: user.kecamatan_id || 'kec-ampel',
@@ -63,7 +63,7 @@ function resolveOperatorSchool(
   }
 
   if (user.lembaga_nama) {
-    return AppDataStore.addLembaga({
+    return await AppDataStore.addLembaga({
       id: user.lembaga_id || undefined,
       nama: user.lembaga_nama,
       kecamatan_id: user.kecamatan_id,
@@ -85,7 +85,7 @@ export default function LaporanPage() {
   const [filterLembaga, setFilterLembaga] = useState('all');
   const [filterJenjang, setFilterJenjang] = useState('all');
 
-  useEffect(() => {
+  const loadLaporanData = async () => {
     let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
 
@@ -94,7 +94,7 @@ export default function LaporanPage() {
     const allSiswa = AppDataStore.getSiswaList();
 
     if (role === 'operator_sekolah') {
-      const resolvedSchool = resolveOperatorSchool(user, allLembaga);
+      const resolvedSchool = await resolveOperatorSchool(user, allLembaga);
       const ownLembagaId = resolvedSchool
         ? String(resolvedSchool.id)
         : user.lembaga_id
@@ -194,6 +194,15 @@ export default function LaporanPage() {
       setFilterKecamatan('all');
       setFilterLembaga('all');
     }
+  };
+
+  useEffect(() => {
+    const init = async () => {
+      await loadLaporanData();
+      await AppDataStore.syncFromSupabase();
+      await loadLaporanData();
+    };
+    void init();
   }, []);
 
   if (!currentUser) return null;
