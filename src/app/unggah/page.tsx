@@ -32,40 +32,6 @@ import {
 } from '@/lib/types';
 import { formatDateTimeIndo } from '@/lib/utils';
 
-function getFallbackSchoolForOperator(user: UserProfile): {
-  id: string;
-  nama: string;
-  kecamatan_id: string;
-  kecamatan_nama: string;
-} | null {
-  const email = (user.email || '').trim().toLowerCase();
-  const namaAkun = (user.nama || '').trim().toLowerCase();
-
-  if (user.lembaga_nama) {
-    return {
-      id: user.lembaga_id || `lem-${email.replace(/[^a-z0-9]/g, '-') || 'sekolah'}`,
-      nama: user.lembaga_nama.trim(),
-      kecamatan_id: user.kecamatan_id || 'kec-ampel',
-      kecamatan_nama: user.kecamatan_nama || 'Ampel',
-    };
-  }
-
-  if (
-    email.includes('ampel') ||
-    namaAkun.includes('ampel') ||
-    namaAkun.includes('tk negeri pembina')
-  ) {
-    return {
-      id: user.lembaga_id || 'lem-ampel',
-      nama: 'TK Negeri Pembina Ampel',
-      kecamatan_id: user.kecamatan_id || 'kec-ampel',
-      kecamatan_nama: user.kecamatan_nama || 'Ampel',
-    };
-  }
-
-  return null;
-}
-
 export default function UnggahSiswaPage() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [lembagaList, setLembagaList] = useState<Lembaga[]>([]);
@@ -90,43 +56,28 @@ export default function UnggahSiswaPage() {
   } | null>(null);
 
   const loadData = async () => {
-    const user = AppDataStore.getCurrentUser();
-    setCurrentUser(user);
+    let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
+
+    if (role === 'operator_sekolah') {
+      user = await AppDataStore.ensureOperatorLembaga(user);
+    }
+    setCurrentUser(user);
 
     const allLembaga = AppDataStore.getLembagaList();
 
     if (role === 'operator_sekolah') {
-      let ownLembaga = user.lembaga_id
+      const ownLembaga = user.lembaga_id
         ? allLembaga.filter((item) => String(item.id) === String(user.lembaga_id))
         : [];
-
-      const fallback = getFallbackSchoolForOperator(user);
-
-      if (ownLembaga.length === 0 && fallback) {
-        ownLembaga = allLembaga.filter(
-          (item) => item.nama.trim().toLowerCase() === fallback.nama.toLowerCase()
-        );
-        if (ownLembaga.length === 0 && typeof AppDataStore.addLembaga === 'function') {
-          const added = await AppDataStore.addLembaga({
-            id: fallback.id,
-            nama: fallback.nama,
-            kecamatan_id: fallback.kecamatan_id,
-            kecamatan_nama: fallback.kecamatan_nama,
-            jenjang: 'TK',
-          });
-          if (added) ownLembaga = [added];
-        }
-      }
-
       const resolvedId = ownLembaga[0]?.id
         ? String(ownLembaga[0].id)
-        : fallback?.id || '';
+        : String(user.lembaga_id || '');
 
       setLembagaList(ownLembaga);
       setTargetLembagaId(resolvedId);
 
-      const logs = AppDataStore.getUploadLogs(resolvedId || undefined);
+      const logs = resolvedId ? AppDataStore.getUploadLogs(resolvedId) : [];
       setUploadLogs(
         resolvedId
           ? logs.filter((log) => String(log.lembaga_id) === resolvedId)
@@ -233,12 +184,6 @@ export default function UnggahSiswaPage() {
   const handleCommitUpload = async () => {
     if (isSaving) return;
 
-    const fallback = getFallbackSchoolForOperator(currentUser);
-    let effectiveLembagaId =
-      role === 'operator_sekolah'
-        ? String(lembagaList[0]?.id || targetLembagaId || fallback?.id || '')
-        : targetLembagaId;
-
     if (uploadMode === 'ganti_semua' && !showReplaceModal) {
       setShowReplaceModal(true);
       return;
@@ -254,34 +199,20 @@ export default function UnggahSiswaPage() {
 
     setIsSaving(true);
     try {
-      if (role === 'operator_sekolah' && fallback && typeof AppDataStore.addLembaga === 'function') {
-        const ensuredSchool = await AppDataStore.addLembaga({
-          id: effectiveLembagaId || fallback.id,
-          nama: fallback.nama,
-          kecamatan_id: fallback.kecamatan_id,
-          kecamatan_nama: fallback.kecamatan_nama,
-          jenjang: 'TK',
-        });
-        if (ensuredSchool?.id) {
-          effectiveLembagaId = String(ensuredSchool.id);
-        }
-      }
+      const resolvedUser =
+        role === 'operator_sekolah'
+          ? await AppDataStore.ensureOperatorLembaga(currentUser)
+          : currentUser;
+
+      const effectiveLembagaId =
+        role === 'operator_sekolah'
+          ? String(resolvedUser.lembaga_id || lembagaList[0]?.id || targetLembagaId || '')
+          : targetLembagaId;
 
       if (!effectiveLembagaId) {
         alert('Lembaga tujuan belum terhubung dengan akun ini. Hubungi Admin Dinas.');
         return;
       }
-
-      const enrichedUser: UserProfile =
-        role === 'operator_sekolah' && fallback
-          ? {
-            ...currentUser,
-            lembaga_id: effectiveLembagaId,
-            lembaga_nama: currentUser.lembaga_nama || fallback.nama,
-            kecamatan_id: currentUser.kecamatan_id || fallback.kecamatan_id,
-            kecamatan_nama: currentUser.kecamatan_nama || fallback.kecamatan_nama,
-          }
-          : currentUser;
 
       const res = await AppDataStore.bulkUpsertSiswa(
         validRows,
@@ -289,7 +220,7 @@ export default function UnggahSiswaPage() {
         effectiveLembagaId,
         uploadMode,
         fileName,
-        enrichedUser
+        resolvedUser
       );
 
       setSaveResult(res);
@@ -308,14 +239,13 @@ export default function UnggahSiswaPage() {
 
   const validCount = parsedRows.filter((r) => r.isValid).length;
   const invalidCount = parsedRows.filter((r) => !r.isValid).length;
-  const fallbackSchool = getFallbackSchoolForOperator(currentUser);
   const targetLembaga = lembagaList.find(
     (l) => String(l.id) === String(targetLembagaId)
   );
   const displaySchoolName =
-    targetLembaga?.nama || fallbackSchool?.nama || currentUser.lembaga_nama || 'TK Negeri Pembina Ampel';
+    targetLembaga?.nama || currentUser.lembaga_nama || 'Lembaga Anda';
   const displayKecName =
-    targetLembaga?.kecamatan_nama || fallbackSchool?.kecamatan_nama || currentUser.kecamatan_nama || 'Ampel';
+    targetLembaga?.kecamatan_nama || currentUser.kecamatan_nama || '-';
 
   return (
     <AppLayout

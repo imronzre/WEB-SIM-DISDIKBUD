@@ -23,11 +23,25 @@ import {
   EyeOff,
   CheckCircle2,
 } from 'lucide-react';
-import { AppDataStore } from '@/lib/store';
+import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { UserProfile, normalizeRole } from '@/lib/types';
-import { createClient } from '@/lib/supabase/client';
+import { isSupabaseConfigured, createClient } from '@/lib/supabase/client';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
+
+function findLocalManagedUser(email: string): Partial<UserProfile> | undefined {
+  if (typeof window === 'undefined' || !email) return undefined;
+  try {
+    const raw = localStorage.getItem('boyolali_users_list');
+    if (!raw) return undefined;
+    const list = JSON.parse(raw) as UserProfile[];
+    return list.find(
+      (u) => u.email?.trim().toLowerCase() === email.trim().toLowerCase()
+    );
+  } catch {
+    return undefined;
+  }
+}
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -60,7 +74,15 @@ export default function AppLayout({
   const [isSavingPass, setIsSavingPass] = useState(false);
 
   useEffect(() => {
+    let isMounted = true;
+
     async function loadSession() {
+      if (!isSupabaseConfigured()) {
+        const fallback = AppDataStore.getCurrentUser();
+        if (isMounted) setCurrentUser(fallback);
+        return;
+      }
+
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
 
@@ -69,6 +91,7 @@ export default function AppLayout({
         return;
       }
 
+      const cleanEmail = (user.email || '').trim().toLowerCase();
       const { data: profile } = await supabase
         .from('profiles')
         .select(`
@@ -77,28 +100,71 @@ export default function AppLayout({
           lembaga:lembaga_id (nama)
         `)
         .eq('id', user.id)
-        .single();
+        .maybeSingle();
 
-      if (profile) {
-        const uProfile: UserProfile = {
-          id: profile.id,
-          email: profile.email || user.email || '',
-          nama: profile.nama,
-          role: profile.role,
-          kecamatan_id: profile.kecamatan_id,
-          kecamatan_nama: profile.kecamatan?.nama || null,
-          lembaga_id: profile.lembaga_id,
-          lembaga_nama: profile.lembaga?.nama || null,
-        };
-        setCurrentUser(uProfile);
-        AppDataStore.setCurrentUser(uProfile);
-      } else {
-        const fallback = AppDataStore.getCurrentUser();
-        setCurrentUser(fallback);
+      const meta = user.user_metadata || {};
+      const localSaved = findLocalManagedUser(cleanEmail);
+      const kecProfiles = getKecamatanProfiles();
+      const matchedKecProfile = kecProfiles[cleanEmail];
+
+      const resolvedRole = normalizeRole(
+        profile?.role ||
+        meta.role ||
+        localSaved?.role ||
+        matchedKecProfile?.role ||
+        'operator_sekolah'
+      );
+
+      const uProfile: UserProfile = {
+        id: profile?.id || user.id,
+        email: profile?.email || user.email || '',
+        nama:
+          profile?.nama ||
+          meta.nama ||
+          localSaved?.nama ||
+          matchedKecProfile?.nama ||
+          user.email ||
+          'Pengguna',
+        role: resolvedRole,
+        kecamatan_id:
+          (profile?.kecamatan_id ??
+            meta.kecamatan_id ??
+            localSaved?.kecamatan_id ??
+            matchedKecProfile?.kecamatan_id) ??
+          null,
+        kecamatan_nama:
+          (profile?.kecamatan?.nama ??
+            profile?.kecamatan_nama ??
+            meta.kecamatan_nama ??
+            localSaved?.kecamatan_nama ??
+            matchedKecProfile?.kecamatan_nama) ??
+          null,
+        lembaga_id:
+          (profile?.lembaga_id ??
+            meta.lembaga_id ??
+            localSaved?.lembaga_id) ??
+          null,
+        lembaga_nama:
+          (profile?.lembaga?.nama ??
+            profile?.lembaga_nama ??
+            meta.lembaga_nama ??
+            localSaved?.lembaga_nama) ??
+          null,
+      };
+
+      await AppDataStore.syncFromSupabase();
+      const resolvedUser = await AppDataStore.ensureOperatorLembaga(uProfile);
+      await AppDataStore.setCurrentUser(resolvedUser, false);
+
+      if (isMounted) {
+        setCurrentUser(resolvedUser);
       }
     }
 
-    loadSession();
+    void loadSession();
+    return () => {
+      isMounted = false;
+    };
   }, [router]);
 
   const handleLogout = async () => {
@@ -224,7 +290,7 @@ export default function AppLayout({
         localStorage.setItem('boyolali_users_list', JSON.stringify(updated));
       }
 
-      AppDataStore.addActivityLog(
+      await AppDataStore.addActivityLog(
         'GANTI_PASSWORD',
         `Mengganti kata sandi akun ${currentUser.nama} (${currentUser.email})`,
         currentUser

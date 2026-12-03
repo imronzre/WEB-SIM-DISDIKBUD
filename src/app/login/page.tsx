@@ -61,9 +61,13 @@ export default function LoginPage() {
 
         const { data: profile } = await supabase
           .from('profiles')
-          .select('*')
+          .select(`
+            *,
+            kecamatan:kecamatan_id (nama),
+            lembaga:lembaga_id (nama)
+          `)
           .eq('id', data.user.id)
-          .single();
+          .maybeSingle();
 
         const meta = data.user.user_metadata || {};
         const localSaved = findLocalManagedUser(cleanEmail);
@@ -90,51 +94,48 @@ export default function LoginPage() {
           matchedKecProfile?.nama ||
           cleanEmail;
 
-        let resolvedKecId: string | null =
+        const resolvedKecId: string | null =
           (profile?.kecamatan_id ??
             meta.kecamatan_id ??
             localSaved?.kecamatan_id ??
             matchedKecProfile?.kecamatan_id) ??
           null;
 
-        let resolvedKecNama: string | null =
-          (profile?.kecamatan_nama ??
+        const resolvedKecNama: string | null =
+          (profile?.kecamatan?.nama ??
+            profile?.kecamatan_nama ??
             meta.kecamatan_nama ??
             localSaved?.kecamatan_nama ??
             matchedKecProfile?.kecamatan_nama) ??
           null;
 
-        let resolvedLemId: string | null =
-          (profile?.lembaga_id ?? meta.lembaga_id ?? localSaved?.lembaga_id) ?? null;
+        const resolvedLemId: string | null =
+          (profile?.lembaga_id ?? meta.lembaga_id ?? localSaved?.lembaga_id) ??
+          null;
 
-        let resolvedLemNama: string | null =
-          (profile?.lembaga_nama ?? meta.lembaga_nama ?? localSaved?.lembaga_nama) ?? null;
+        const resolvedLemNama: string | null =
+          (profile?.lembaga?.nama ??
+            profile?.lembaga_nama ??
+            meta.lembaga_nama ??
+            localSaved?.lembaga_nama) ??
+          null;
 
-        if (resolvedRole === 'operator_sekolah' && resolvedLemNama) {
-          const school = await AppDataStore.addLembaga({
-            id: resolvedLemId || undefined,
-            nama: resolvedLemNama,
-            kecamatan_id: resolvedKecId,
-            kecamatan_nama: resolvedKecNama,
-          });
-          resolvedLemId = school.id ?? null;
-          resolvedLemNama = school.nama ?? resolvedLemNama ?? null;
-          resolvedKecId = (resolvedKecId || school.kecamatan_id) ?? null;
-          resolvedKecNama = (resolvedKecNama || school.kecamatan_nama) ?? null;
-        }
+        await AppDataStore.syncFromSupabase();
 
-        await AppDataStore.setCurrentUser({
+        const initialUser: UserProfile = {
           id: data.user.id,
           email: data.user.email || cleanEmail,
           nama: resolvedNama,
           role: resolvedRole,
-          kecamatan_id: resolvedKecId ?? null,
-          kecamatan_nama: resolvedKecNama ?? null,
-          lembaga_id: resolvedLemId ?? null,
-          lembaga_nama: resolvedLemNama ?? null,
-        });
+          kecamatan_id: resolvedKecId,
+          kecamatan_nama: resolvedKecNama,
+          lembaga_id: resolvedLemId,
+          lembaga_nama: resolvedLemNama,
+        };
 
-        await AppDataStore.syncFromSupabase();
+        const finalUser = await AppDataStore.ensureOperatorLembaga(initialUser);
+        await AppDataStore.setCurrentUser(finalUser, true);
+        await AppDataStore.syncFromSupabase(true);
         router.push('/dashboard');
         return;
       }
@@ -155,10 +156,13 @@ export default function LoginPage() {
         return;
       }
 
-      await AppDataStore.setCurrentUser({
-        ...matchedProfile,
-        role: selectedRole,
-      });
+      await AppDataStore.setCurrentUser(
+        {
+          ...matchedProfile,
+          role: selectedRole,
+        },
+        true
+      );
       await AppDataStore.syncFromSupabase();
       router.push('/dashboard');
     } catch {

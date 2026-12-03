@@ -6,7 +6,7 @@ import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { AppDataStore } from '@/lib/store';
-import { ActivityLog, UserProfile } from '@/lib/types';
+import { ActivityLog, UserProfile, normalizeRole } from '@/lib/types';
 import { formatDateTimeIndo } from '@/lib/utils';
 
 export default function LogAktivitasPage() {
@@ -16,15 +16,23 @@ export default function LogAktivitasPage() {
   const [selectedAksi, setSelectedAksi] = useState('all');
 
   useEffect(() => {
-    const user = AppDataStore.getCurrentUser();
-    setCurrentUser(user);
-    setLogs(AppDataStore.getActivityLogs());
+    const loadData = async () => {
+      const user = AppDataStore.getCurrentUser();
+      setCurrentUser(user);
+      setLogs(AppDataStore.getActivityLogs());
+
+      await AppDataStore.syncFromSupabase();
+      const refreshedUser = AppDataStore.getCurrentUser();
+      setCurrentUser(refreshedUser);
+      setLogs(AppDataStore.getActivityLogs());
+    };
+    void loadData();
   }, []);
 
   if (!currentUser) return null;
 
   // PRD Rule: Admin only can view activity logs
-  if (currentUser.role !== 'admin') {
+  if (normalizeRole(currentUser.role) !== 'admin_dinas') {
     return (
       <AppLayout title="Akses Dibatasi">
         <div className="p-8 text-center bg-white rounded-xl border border-slate-200">

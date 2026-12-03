@@ -11,6 +11,7 @@ import {
   ParsedExcelRow,
   normalizeRole,
 } from './types';
+import type { ParsedPTKExcelRow } from './excel';
 import { isSupabaseConfigured, createClient } from './supabase/client';
 
 export const INITIAL_KECAMATAN: Kecamatan[] = [
@@ -308,139 +309,1075 @@ function saveToStorage<T>(key: string, data: T): void {
 function isUuid(val?: string | null): boolean {
   if (!val) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-    val
+    String(val).trim()
   );
 }
 
+function inferJenjangFromSchoolName(
+  nama: string
+): 'TK' | 'KB' | 'SPS' | 'TPA' {
+  const upper = (nama || '').toUpperCase();
+  if (
+    upper.includes('KB ') ||
+    upper.startsWith('KB') ||
+    upper.includes('KELOMPOK BERMAIN') ||
+    upper.includes('PAUD')
+  ) {
+    return 'KB';
+  }
+  if (upper.includes('SPS') || upper.includes('POSYANDU')) {
+    return 'SPS';
+  }
+  if (upper.includes('TPA') || upper.includes('PENITIPAN')) {
+    return 'TPA';
+  }
+  return 'TK';
+}
+
+function inferSchoolNameForOperator(
+  user: UserProfile,
+  kecList: Kecamatan[]
+): string {
+  const explicit = (user.lembaga_nama || '').trim();
+  if (explicit) return explicit;
+
+  const accountName = (user.nama || '').trim();
+  const email = (user.email || '').trim().toLowerCase();
+
+  if (email.includes('suroteleng')) return 'TK Pertiwi Suroteleng 2';
+  if (
+    email.includes('tknegeripembinaampel') ||
+    (email.includes('ampel') && accountName.toLowerCase().includes('pembina'))
+  ) {
+    return 'TK Negeri Pembina Ampel';
+  }
+
+  if (accountName && !accountName.includes('@')) {
+    const stripped = accountName.replace(/^operator\s+/i, '').trim();
+    const upperStripped = stripped.toUpperCase();
+    const hasSchoolKeyword =
+      upperStripped.includes('TK') ||
+      upperStripped.includes('KB') ||
+      upperStripped.includes('PAUD') ||
+      upperStripped.includes('SPS') ||
+      upperStripped.includes('TPA') ||
+      upperStripped.includes('POSYANDU') ||
+      upperStripped.includes('PERTIWI') ||
+      upperStripped.includes('AISY') ||
+      upperStripped.includes('PEMBINA') ||
+      upperStripped.includes('MELATI') ||
+      upperStripped.includes('RA ');
+
+    if (hasSchoolKeyword) {
+      return stripped;
+    }
+
+    const kecOnlyMatch = kecList.find(
+      (k) => normalizeKecamatanSlug(k.nama) === normalizeKecamatanSlug(stripped)
+    );
+    if (kecOnlyMatch) {
+      return `TK Negeri Pembina ${kecOnlyMatch.nama}`;
+    }
+
+    if (stripped.length >= 3) {
+      return stripped;
+    }
+  }
+
+  if (email) {
+    const localPart = email.split('@')[0] || '';
+    if (localPart.includes('suroteleng')) return 'TK Pertiwi Suroteleng 2';
+    const kecFromEmail = kecList.find((k) =>
+      localPart.includes(normalizeKecamatanSlug(k.nama))
+    );
+    if (kecFromEmail) {
+      return `TK Negeri Pembina ${kecFromEmail.nama}`;
+    }
+  }
+
+  return '';
+}
+
+function normalizeKecamatanSlug(val?: string | null): string {
+  return String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^kec\.?\s*/i, '')
+    .replace(/^kecamatan\s+/i, '')
+    .replace(/^kec-/i, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function mapSupabaseLembagaRow(
+  row: any,
+  fallbackKecNama?: string
+): Lembaga {
+  return {
+    id: String(row.id),
+    nama: String(row.nama || ''),
+    npsn: row.npsn ?? null,
+    jenjang: row.jenjang || 'TK',
+    kecamatan_id: row.kecamatan_id ? String(row.kecamatan_id) : '',
+    kecamatan_nama:
+      row.kecamatan?.nama || row.kecamatan_nama || fallbackKecNama || '',
+    desa: row.desa || '',
+    alamat: row.alamat || '',
+    status: row.status === 'Negeri' ? 'Negeri' : 'Swasta',
+    kontak: row.kontak ?? null,
+    aktif: row.aktif !== undefined ? Boolean(row.aktif) : true,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    total_siswa: Number(row.total_siswa ?? 0),
+    last_upload: row.last_upload ?? null,
+  };
+}
+
+const STATIC_DEMO_LEMBAGA_IDS = new Set(['lem-1', 'lem-2', 'lem-3', 'lem-4']);
+const STATIC_DEMO_SISWA_IDS = new Set([
+  'sis-1',
+  'sis-2',
+  'sis-3',
+  'sis-4',
+  'sis-5',
+  'sis-6',
+  'sis-7',
+]);
+const STATIC_DEMO_PTK_IDS = new Set(['ptk-1', 'ptk-2']);
+
+function upsertLembagaInLocalCache(
+  item: Lembaga,
+  staleIdsToRemove: string[] = []
+): void {
+  const fallback = isSupabaseConfigured() ? [] : INITIAL_LEMBAGA;
+  const list = loadFromStorage<Lembaga[]>('lembaga', fallback);
+  const removeSet = new Set(
+    staleIdsToRemove.map((id) => String(id)).filter(Boolean)
+  );
+  const filtered = list.filter(
+    (l) => !removeSet.has(String(l.id)) && String(l.id) !== String(item.id)
+  );
+  filtered.unshift(item);
+  saveToStorage('lembaga', filtered);
+}
+
+async function fetchAllTableRows(
+  supabase: ReturnType<typeof createClient>,
+  table: string,
+  selectClause: string,
+  orderCol: string,
+  ascending: boolean
+): Promise<{ data: any[]; error: any }> {
+  const pageSize = 1000;
+  let from = 0;
+  const allRows: any[] = [];
+
+  while (true) {
+    const { data, error } = await supabase
+      .from(table)
+      .select(selectClause)
+      .order(orderCol, { ascending })
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      return { data: [], error };
+    }
+    const batch = Array.isArray(data) ? data : [];
+    allRows.push(...batch);
+    if (batch.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return { data: allRows, error: null };
+}
+
 export class AppDataStore {
+  private static syncInFlight: Promise<void> | null = null;
+  private static hasMigratedLocal = false;
+
   static getCurrentUser(): UserProfile {
     return loadFromStorage<UserProfile>('current_user', DEMO_PROFILES.admin);
   }
 
-  static async setCurrentUser(user: UserProfile): Promise<void> {
+  static async setCurrentUser(
+    user: UserProfile,
+    logLogin = false
+  ): Promise<void> {
     saveToStorage('current_user', user);
-    await this.addActivityLog(
-      'LOGIN',
-      `User ${user.nama} (${user.role}) masuk ke aplikasi`,
-      user
-    );
+    if (logLogin) {
+      await this.addActivityLog(
+        'LOGIN',
+        `User ${user.nama} (${user.role}) masuk ke aplikasi`,
+        user
+      );
+    }
   }
 
-  static async syncFromSupabase(): Promise<void> {
-    if (!isSupabaseConfigured()) return;
+  /**
+   * Memastikan akun (khususnya operator_sekolah yang lembaga_id/kecamatan_id awalnya null)
+   * tertaut dengan lembaga & kecamatan ber-UUID valid di Supabase dan tersinkron ke tabel profiles.
+   */
+  static async ensureOperatorLembaga(
+    user: UserProfile
+  ): Promise<UserProfile> {
+    const role = normalizeRole(user.role);
+
+    if (role === 'admin_kecamatan') {
+      try {
+        const resolvedKec = await this.resolveKecamatan(
+          user.kecamatan_id,
+          user.kecamatan_nama,
+          `${user.nama || ''} ${user.email || ''}`
+        );
+        const nextUser: UserProfile = {
+          ...user,
+          kecamatan_id: resolvedKec.id,
+          kecamatan_nama: resolvedKec.nama,
+          lembaga_id: null,
+          lembaga_nama: null,
+        };
+        if (
+          isSupabaseConfigured() &&
+          isUuid(nextUser.id) &&
+          (!user.kecamatan_id || !isUuid(user.kecamatan_id))
+        ) {
+          const supabase = createClient();
+          await supabase
+            .from('profiles')
+            .update({
+              email: nextUser.email || null,
+              kecamatan_id: resolvedKec.id,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', nextUser.id);
+        }
+        saveToStorage('current_user', nextUser);
+        return nextUser;
+      } catch {
+        return user;
+      }
+    }
+
+    if (role !== 'operator_sekolah') {
+      return user;
+    }
+
+    try {
+      // Pastikan daftar kecamatan UUID sudah dimuat
+      await this.resolveKecamatan(null, null, null).catch(() => null);
+      const kecList = this.getKecamatan();
+      const hintText = `${user.lembaga_nama || ''} ${user.nama || ''} ${user.email || ''}`;
+
+      let resolvedKec: Kecamatan;
+      try {
+        resolvedKec = await this.resolveKecamatan(
+          user.kecamatan_id,
+          user.kecamatan_nama,
+          hintText
+        );
+      } catch {
+        resolvedKec = await this.resolveKecamatan(null, null, hintText);
+      }
+
+      const candidateName = inferSchoolNameForOperator(user, kecList);
+      let matchedLembaga: Lembaga | undefined;
+
+      if (user.lembaga_id && isUuid(user.lembaga_id)) {
+        matchedLembaga = this.getLembagaById(user.lembaga_id);
+        if (!matchedLembaga && isSupabaseConfigured()) {
+          const supabase = createClient();
+          const { data: sbLem } = await supabase
+            .from('lembaga')
+            .select('*, kecamatan:kecamatan_id (nama)')
+            .eq('id', user.lembaga_id)
+            .maybeSingle();
+          if (sbLem) {
+            matchedLembaga = mapSupabaseLembagaRow(sbLem, resolvedKec.nama);
+            upsertLembagaInLocalCache(matchedLembaga);
+          }
+        }
+      }
+
+      if (!matchedLembaga && candidateName) {
+        matchedLembaga = await this.addLembaga({
+          id: user.lembaga_id && isUuid(user.lembaga_id) ? user.lembaga_id : undefined,
+          nama: candidateName,
+          kecamatan_id: resolvedKec.id,
+          kecamatan_nama: resolvedKec.nama,
+          jenjang: inferJenjangFromSchoolName(candidateName),
+        });
+      }
+
+      const nextUser: UserProfile = {
+        ...user,
+        kecamatan_id:
+          matchedLembaga?.kecamatan_id || resolvedKec.id || user.kecamatan_id || null,
+        kecamatan_nama:
+          matchedLembaga?.kecamatan_nama ||
+          resolvedKec.nama ||
+          user.kecamatan_nama ||
+          null,
+        lembaga_id: matchedLembaga?.id || user.lembaga_id || null,
+        lembaga_nama:
+          matchedLembaga?.nama || user.lembaga_nama || candidateName || null,
+      };
+
+      const needsProfileSync =
+        !user.lembaga_id ||
+        !isUuid(user.lembaga_id) ||
+        !user.kecamatan_id ||
+        !isUuid(user.kecamatan_id) ||
+        String(user.lembaga_id || '') !== String(nextUser.lembaga_id || '') ||
+        String(user.kecamatan_id || '') !== String(nextUser.kecamatan_id || '');
+
+      if (isSupabaseConfigured() && isUuid(nextUser.id) && needsProfileSync) {
+        const supabase = createClient();
+        const profilePatch: Record<string, any> = {
+          updated_at: new Date().toISOString(),
+        };
+        if (nextUser.email) {
+          profilePatch.email = nextUser.email;
+        }
+        if (isUuid(nextUser.kecamatan_id)) {
+          profilePatch.kecamatan_id = nextUser.kecamatan_id;
+        }
+        if (isUuid(nextUser.lembaga_id)) {
+          profilePatch.lembaga_id = nextUser.lembaga_id;
+        }
+
+        if (profilePatch.kecamatan_id || profilePatch.lembaga_id) {
+          try {
+            await supabase
+              .from('profiles')
+              .upsert({
+                id: nextUser.id,
+                email: nextUser.email || null,
+                nama: nextUser.nama,
+                role: nextUser.role,
+                kecamatan_id: isUuid(nextUser.kecamatan_id)
+                  ? nextUser.kecamatan_id
+                  : null,
+                lembaga_id: isUuid(nextUser.lembaga_id)
+                  ? nextUser.lembaga_id
+                  : null,
+                updated_at: profilePatch.updated_at,
+              });
+          } catch {
+            // abaikan jika gagal update profil
+          }
+
+          try {
+            const { data: authData } = await supabase.auth.getUser();
+            if (authData?.user?.id === nextUser.id) {
+              await supabase.auth.updateUser({
+                data: {
+                  nama: nextUser.nama,
+                  role: nextUser.role,
+                  kecamatan_id: nextUser.kecamatan_id,
+                  kecamatan_nama: nextUser.kecamatan_nama,
+                  lembaga_id: nextUser.lembaga_id,
+                  lembaga_nama: nextUser.lembaga_nama,
+                },
+              });
+            }
+          } catch {
+            // abaikan jika gagal update metadata auth
+          }
+        }
+      }
+
+      saveToStorage('current_user', nextUser);
+      return nextUser;
+    } catch (e) {
+      console.warn('ensureOperatorLembaga warning:', e);
+      return user;
+    }
+  }
+
+  private static async syncLembagaStatsInSupabase(
+    supabase: ReturnType<typeof createClient>,
+    lembagaId: string,
+    lastUploadIso?: string | null
+  ): Promise<void> {
+    if (!isUuid(lembagaId)) return;
+    try {
+      const { count } = await supabase
+        .from('siswa')
+        .select('id', { count: 'exact', head: true })
+        .eq('lembaga_id', lembagaId);
+
+      const updatePayload: Record<string, any> = {
+        total_siswa: Number(count ?? 0),
+        updated_at: new Date().toISOString(),
+      };
+      if (lastUploadIso) {
+        updatePayload.last_upload = lastUploadIso;
+      }
+
+      await supabase.from('lembaga').update(updatePayload).eq('id', lembagaId);
+    } catch (e) {
+      console.warn('syncLembagaStatsInSupabase warning:', e);
+    }
+  }
+
+  /**
+   * Memigrasikan data lokal non-UUID (lem-..., sis-..., ptk-..., up-...) yang dibuat
+   * oleh pengguna sebelum terhubung penuh ke Supabase tanpa menduplikasi data demo atau eksisting.
+   */
+  static async migrateLocalDataToSupabase(): Promise<{
+    migratedLembaga: number;
+    migratedSiswa: number;
+    migratedPtk: number;
+    migratedUploads: number;
+  }> {
+    const summary = {
+      migratedLembaga: 0,
+      migratedSiswa: 0,
+      migratedPtk: 0,
+      migratedUploads: 0,
+    };
+
+    if (typeof window === 'undefined' || !isSupabaseConfigured()) {
+      return summary;
+    }
+
     try {
       const supabase = createClient();
 
-      const { data: kecData, error: kecErr } = await supabase
-        .from('kecamatan')
-        .select('*')
-        .order('nama', { ascending: true });
-      if (!kecErr && Array.isArray(kecData) && kecData.length > 0) {
-        saveToStorage('kecamatan', kecData);
+      const localLembaga = loadFromStorage<Lembaga[]>('lembaga', []);
+      const localSiswa = loadFromStorage<Siswa[]>('siswa', []);
+      const localPtk = loadFromStorage<PTK[]>('ptk', []);
+      const localUploads = loadFromStorage<UploadLog[]>('upload_logs', []);
+
+      const unsyncedLembaga = localLembaga.filter((l) => {
+        const lid = String(l.id || '');
+        return lid && !isUuid(lid) && !STATIC_DEMO_LEMBAGA_IDS.has(lid);
+      });
+      const unsyncedSiswa = localSiswa.filter((s) => {
+        const sid = String(s.id || '');
+        return sid && !isUuid(sid) && !STATIC_DEMO_SISWA_IDS.has(sid);
+      });
+      const unsyncedPtk = localPtk.filter((p) => {
+        const pid = String(p.id || '');
+        return pid && !isUuid(pid) && !STATIC_DEMO_PTK_IDS.has(pid);
+      });
+      const unsyncedUploads = localUploads.filter((u) => {
+        const uid = String(u.id || '');
+        return uid && !isUuid(uid);
+      });
+
+      if (
+        unsyncedLembaga.length === 0 &&
+        unsyncedSiswa.length === 0 &&
+        unsyncedPtk.length === 0 &&
+        unsyncedUploads.length === 0
+      ) {
+        return summary;
       }
 
-      const { data: lemData, error: lemErr } = await supabase
-        .from('lembaga')
-        .select('*, kecamatan:kecamatan_id (nama)');
-      if (!lemErr && Array.isArray(lemData)) {
-        const localLem = loadFromStorage<Lembaga[]>('lembaga', INITIAL_LEMBAGA);
-        const mergedMap = new Map<string, Lembaga>();
-        localLem.forEach((item) => mergedMap.set(String(item.id), item));
-        lemData.forEach((row: any) => {
-          mergedMap.set(String(row.id), {
-            id: String(row.id),
-            nama: row.nama,
-            npsn: row.npsn ?? null,
-            jenjang: row.jenjang || 'TK',
-            kecamatan_id: row.kecamatan_id ? String(row.kecamatan_id) : '',
-            kecamatan_nama: row.kecamatan?.nama || row.kecamatan_nama || '',
-            desa: row.desa || '',
-            alamat: row.alamat || '',
-            status: row.status || 'Swasta',
-            kontak: row.kontak ?? null,
-            aktif: row.aktif !== undefined ? Boolean(row.aktif) : true,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            last_upload: row.last_upload ?? null,
-          });
-        });
-        saveToStorage('lembaga', Array.from(mergedMap.values()));
+      const { data: existingSbLembaga, error: sbLemErr } = await fetchAllTableRows(
+        supabase,
+        'lembaga',
+        '*, kecamatan:kecamatan_id (nama)',
+        'nama',
+        true
+      );
+      if (sbLemErr) {
+        return summary;
       }
 
-      const { data: sisData, error: sisErr } = await supabase
-        .from('siswa')
-        .select(
-          '*, lembaga:lembaga_id (nama, jenjang, kecamatan_id, kecamatan:kecamatan_id (nama))'
+      const oldToNewLembagaId = new Map<string, string>();
+      const sbLembagaByKecAndName = new Map<string, any>();
+      const sbLembagaByName = new Map<string, any>();
+
+      for (const l of existingSbLembaga) {
+        const idStr = String(l.id);
+        const nameKey = String(l.nama || '').trim().toLowerCase();
+        const kecKey = String(l.kecamatan_id || '');
+        oldToNewLembagaId.set(idStr, idStr);
+        if (nameKey) {
+          sbLembagaByKecAndName.set(`${kecKey}::${nameKey}`, l);
+          if (!sbLembagaByName.has(nameKey)) {
+            sbLembagaByName.set(nameKey, l);
+          }
+        }
+      }
+
+      // 1. Migrasi lembaga lokal non-UUID
+      for (const item of unsyncedLembaga) {
+        const cleanNama = String(item.nama || '').trim();
+        if (!cleanNama) continue;
+
+        let resolvedKec: Kecamatan | null = null;
+        try {
+          resolvedKec = await this.resolveKecamatan(
+            item.kecamatan_id,
+            item.kecamatan_nama,
+            cleanNama
+          );
+        } catch {
+          resolvedKec = await this.resolveKecamatan(null, null, cleanNama).catch(
+            () => null
+          );
+        }
+        if (!resolvedKec || !isUuid(resolvedKec.id)) continue;
+
+        const nameKey = cleanNama.toLowerCase();
+        const exactMatch = sbLembagaByKecAndName.get(
+          `${resolvedKec.id}::${nameKey}`
         );
-      if (!sisErr && Array.isArray(sisData)) {
-        const localSis = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
-        const mergedSisMap = new Map<string, Siswa>();
-        localSis.forEach((item) => mergedSisMap.set(String(item.id), item));
-        sisData.forEach((row: any) => {
-          mergedSisMap.set(String(row.id), {
-            id: String(row.id),
-            nisn: row.nisn ?? null,
-            nama: row.nama,
-            tanggal_lahir: row.tanggal_lahir,
-            alamat: row.alamat || '',
-            nama_ayah: row.nama_ayah || '',
-            nama_ibu: row.nama_ibu || '',
-            lembaga_id: row.lembaga_id ? String(row.lembaga_id) : '',
-            lembaga_nama: row.lembaga?.nama || '',
-            jenjang: row.lembaga?.jenjang || 'TK',
-            kecamatan_id: row.lembaga?.kecamatan_id
-              ? String(row.lembaga.kecamatan_id)
-              : '',
-            kecamatan_nama: row.lembaga?.kecamatan?.nama || '',
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-          });
-        });
-        saveToStorage('siswa', Array.from(mergedSisMap.values()));
+        if (exactMatch?.id) {
+          oldToNewLembagaId.set(String(item.id), String(exactMatch.id));
+          continue;
+        }
+
+        const { data: insertedLem, error: insLemErr } = await supabase
+          .from('lembaga')
+          .insert({
+            nama: cleanNama,
+            npsn: item.npsn || null,
+            jenjang: item.jenjang || 'TK',
+            kecamatan_id: resolvedKec.id,
+            desa: item.desa || '-',
+            alamat: item.alamat || '-',
+            status: item.status === 'Negeri' ? 'Negeri' : 'Swasta',
+            kontak: item.kontak || null,
+            aktif: item.aktif !== undefined ? Boolean(item.aktif) : true,
+          })
+          .select('*, kecamatan:kecamatan_id (nama)')
+          .single();
+
+        if (!insLemErr && insertedLem?.id) {
+          const newId = String(insertedLem.id);
+          oldToNewLembagaId.set(String(item.id), newId);
+          sbLembagaByKecAndName.set(`${resolvedKec.id}::${nameKey}`, insertedLem);
+          if (!sbLembagaByName.has(nameKey)) {
+            sbLembagaByName.set(nameKey, insertedLem);
+          }
+          summary.migratedLembaga += 1;
+        }
       }
 
-      const { data: ptkData, error: ptkErr } = await supabase
-        .from('ptk')
-        .select(
-          '*, lembaga:lembaga_id (nama, jenjang, kecamatan_id, kecamatan:kecamatan_id (nama))'
+      const resolveTargetLembagaId = async (
+        lemId?: string | null,
+        lemNama?: string | null,
+        kecId?: string | null,
+        kecNama?: string | null
+      ): Promise<string | null> => {
+        if (lemId && oldToNewLembagaId.has(String(lemId))) {
+          return oldToNewLembagaId.get(String(lemId)) || null;
+        }
+        if (lemId && isUuid(lemId)) return String(lemId);
+
+        const cleanName = String(lemNama || '').trim();
+        if (cleanName) {
+          const matchedGlobal = sbLembagaByName.get(cleanName.toLowerCase());
+          if (matchedGlobal?.id) {
+            if (lemId) oldToNewLembagaId.set(String(lemId), String(matchedGlobal.id));
+            return String(matchedGlobal.id);
+          }
+
+          try {
+            const ensured = await this.addLembaga({
+              nama: cleanName,
+              kecamatan_id: kecId || null,
+              kecamatan_nama: kecNama || null,
+            });
+            if (ensured?.id && isUuid(ensured.id)) {
+              if (lemId) oldToNewLembagaId.set(String(lemId), ensured.id);
+              sbLembagaByName.set(cleanName.toLowerCase(), ensured);
+              return ensured.id;
+            }
+          } catch {
+            return null;
+          }
+        }
+        return null;
+      };
+
+      const affectedLembagaIds = new Set<string>();
+
+      // 2. Migrasi siswa lokal non-UUID dengan deduplikasi
+      if (unsyncedSiswa.length > 0) {
+        const { data: existingSbSiswa } = await fetchAllTableRows(
+          supabase,
+          'siswa',
+          'id, lembaga_id, nisn, nama, tanggal_lahir',
+          'created_at',
+          false
         );
-      if (!ptkErr && Array.isArray(ptkData)) {
-        const localPtk = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
-        const mergedPtkMap = new Map<string, PTK>();
-        localPtk.forEach((item) => mergedPtkMap.set(String(item.id), item));
-        ptkData.forEach((row: any) => {
-          mergedPtkMap.set(String(row.id), {
-            id: String(row.id),
-            nama: row.nama,
-            nuptk: row.nuptk ?? null,
-            jabatan: row.jabatan || 'Guru',
-            alamat: row.alamat || '',
-            no_whatsapp: row.no_whatsapp || '',
-            lembaga_id: row.lembaga_id ? String(row.lembaga_id) : '',
-            lembaga_nama: row.lembaga?.nama || '',
-            jenjang: row.lembaga?.jenjang || 'TK',
-            kecamatan_id: row.lembaga?.kecamatan_id
-              ? String(row.lembaga.kecamatan_id)
-              : '',
-            kecamatan_nama: row.lembaga?.kecamatan?.nama || '',
-            created_at: row.created_at,
-            updated_at: row.updated_at,
+
+        const existingKeys = new Set<string>();
+        for (const row of existingSbSiswa) {
+          const lid = String(row.lembaga_id || '');
+          if (row.nisn) existingKeys.add(`${lid}::nisn::${String(row.nisn).trim()}`);
+          existingKeys.add(
+            `${lid}::name::${String(row.nama || '').trim().toLowerCase()}::${String(row.tanggal_lahir || '')}`
+          );
+        }
+
+        const siswaToInsert: any[] = [];
+        for (const s of unsyncedSiswa) {
+          const targetLemId = await resolveTargetLembagaId(
+            s.lembaga_id,
+            s.lembaga_nama,
+            s.kecamatan_id,
+            s.kecamatan_nama
+          );
+          if (!targetLemId || !isUuid(targetLemId)) continue;
+
+          const cleanNisn = s.nisn ? String(s.nisn).trim() : '';
+          const cleanNama = String(s.nama || '').trim();
+          const cleanTgl = String(s.tanggal_lahir || '').trim();
+          if (!cleanNama || !cleanTgl) continue;
+
+          const keyNisn = cleanNisn ? `${targetLemId}::nisn::${cleanNisn}` : '';
+          const keyName = `${targetLemId}::name::${cleanNama.toLowerCase()}::${cleanTgl}`;
+
+          if ((keyNisn && existingKeys.has(keyNisn)) || existingKeys.has(keyName)) {
+            continue;
+          }
+
+          if (keyNisn) existingKeys.add(keyNisn);
+          existingKeys.add(keyName);
+          affectedLembagaIds.add(targetLemId);
+
+          siswaToInsert.push({
+            nisn: cleanNisn || null,
+            nama: cleanNama,
+            tanggal_lahir: cleanTgl,
+            alamat: String(s.alamat || '-').trim(),
+            nama_ayah: String(s.nama_ayah || '-').trim(),
+            nama_ibu: String(s.nama_ibu || '-').trim(),
+            lembaga_id: targetLemId,
           });
-        });
-        saveToStorage('ptk', Array.from(mergedPtkMap.values()));
+        }
+
+        for (let i = 0; i < siswaToInsert.length; i += 200) {
+          const chunk = siswaToInsert.slice(i, i + 200);
+          const { error: insSisErr } = await supabase.from('siswa').insert(chunk);
+          if (!insSisErr) {
+            summary.migratedSiswa += chunk.length;
+          }
+        }
       }
 
-      const { data: actData, error: actErr } = await supabase
-        .from('activity_log')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(100);
-      if (!actErr && Array.isArray(actData)) {
-        saveToStorage('activity_logs', actData);
+      // 3. Migrasi PTK lokal non-UUID dengan deduplikasi
+      if (unsyncedPtk.length > 0) {
+        const { data: existingSbPtk } = await fetchAllTableRows(
+          supabase,
+          'ptk',
+          'id, lembaga_id, nuptk, nama',
+          'created_at',
+          false
+        );
+
+        const existingPtkKeys = new Set<string>();
+        for (const row of existingSbPtk) {
+          const lid = String(row.lembaga_id || '');
+          if (row.nuptk) {
+            existingPtkKeys.add(`${lid}::nuptk::${String(row.nuptk).trim()}`);
+          }
+          existingPtkKeys.add(
+            `${lid}::name::${String(row.nama || '').trim().toLowerCase()}`
+          );
+        }
+
+        const ptkToInsert: any[] = [];
+        for (const p of unsyncedPtk) {
+          const targetLemId = await resolveTargetLembagaId(
+            p.lembaga_id,
+            p.lembaga_nama,
+            p.kecamatan_id,
+            p.kecamatan_nama
+          );
+          if (!targetLemId || !isUuid(targetLemId)) continue;
+
+          const cleanNuptk = p.nuptk ? String(p.nuptk).trim() : '';
+          const cleanNama = String(p.nama || '').trim();
+          if (!cleanNama) continue;
+
+          const keyNuptk = cleanNuptk ? `${targetLemId}::nuptk::${cleanNuptk}` : '';
+          const keyName = `${targetLemId}::name::${cleanNama.toLowerCase()}`;
+
+          if (
+            (keyNuptk && existingPtkKeys.has(keyNuptk)) ||
+            existingPtkKeys.has(keyName)
+          ) {
+            continue;
+          }
+
+          if (keyNuptk) existingPtkKeys.add(keyNuptk);
+          existingPtkKeys.add(keyName);
+
+          ptkToInsert.push({
+            nama: cleanNama,
+            nuptk: cleanNuptk || null,
+            jabatan: p.jabatan === 'Kepala Sekolah' ? 'Kepala Sekolah' : 'Guru',
+            alamat: String(p.alamat || '-').trim(),
+            no_whatsapp: String(p.no_whatsapp || '').trim(),
+            lembaga_id: targetLemId,
+          });
+        }
+
+        for (let i = 0; i < ptkToInsert.length; i += 200) {
+          const chunk = ptkToInsert.slice(i, i + 200);
+          const { error: insPtkErr } = await supabase.from('ptk').insert(chunk);
+          if (!insPtkErr) {
+            summary.migratedPtk += chunk.length;
+          }
+        }
+      }
+
+      // 4. Migrasi upload_log lokal non-UUID dengan deduplikasi
+      if (unsyncedUploads.length > 0) {
+        const { data: existingSbUploads } = await fetchAllTableRows(
+          supabase,
+          'upload_log',
+          'id, lembaga_id, nama_file, mode, baris_berhasil',
+          'created_at',
+          false
+        );
+
+        const existingUploadKeys = new Set<string>(
+          existingSbUploads.map(
+            (u: any) =>
+              `${u.lembaga_id}::${u.nama_file}::${u.mode}::${u.baris_berhasil}`
+          )
+        );
+
+        for (const u of unsyncedUploads) {
+          const targetLemId = await resolveTargetLembagaId(
+            u.lembaga_id,
+            u.lembaga_nama
+          );
+          if (!targetLemId || !isUuid(targetLemId)) continue;
+
+          const uKey = `${targetLemId}::${u.nama_file}::${u.mode}::${u.baris_berhasil}`;
+          if (existingUploadKeys.has(uKey)) continue;
+          existingUploadKeys.add(uKey);
+          affectedLembagaIds.add(targetLemId);
+
+          const { error: insUpErr } = await supabase.from('upload_log').insert({
+            lembaga_id: targetLemId,
+            user_id: isUuid(u.user_id) ? u.user_id : null,
+            user_nama: u.user_nama || 'Operator Sekolah',
+            nama_file: u.nama_file,
+            mode: u.mode || 'perbarui',
+            baris_berhasil: Number(u.baris_berhasil || 0),
+            baris_gagal: Number(u.baris_gagal || 0),
+          });
+          if (!insUpErr) {
+            summary.migratedUploads += 1;
+          }
+        }
+      }
+
+      // 5. Sinkronkan ulang total_siswa pada lembaga terdampak
+      for (const lemId of Array.from(affectedLembagaIds)) {
+        await this.syncLembagaStatsInSupabase(supabase, lemId);
+      }
+
+      // 6. Perbarui current_user di localStorage jika lembaga_id-nya baru termapping ke UUID
+      const currUser = this.getCurrentUser();
+      if (
+        currUser?.lembaga_id &&
+        oldToNewLembagaId.has(String(currUser.lembaga_id))
+      ) {
+        const mappedUuid = oldToNewLembagaId.get(String(currUser.lembaga_id));
+        if (mappedUuid && mappedUuid !== currUser.lembaga_id) {
+          saveToStorage('current_user', {
+            ...currUser,
+            lembaga_id: mappedUuid,
+          });
+        }
       }
     } catch (e) {
-      console.warn('syncFromSupabase warning:', e);
+      console.warn('migrateLocalDataToSupabase warning:', e);
     }
+
+    return summary;
+  }
+
+  static async syncFromSupabase(force = false): Promise<void> {
+    if (!isSupabaseConfigured()) return;
+
+    if (this.syncInFlight) {
+      await this.syncInFlight;
+      if (!force) return;
+    }
+
+    const runSync = async () => {
+      try {
+        const supabase = createClient();
+
+        // 1. Kecamatan (master data ber-UUID resmi Supabase)
+        const { data: kecData, error: kecErr } = await supabase
+          .from('kecamatan')
+          .select('*')
+          .order('nama', { ascending: true });
+
+        let kecList = this.getKecamatan();
+        if (!kecErr && Array.isArray(kecData) && kecData.length > 0) {
+          kecList = kecData.map((k: any) => ({
+            id: String(k.id),
+            nama: String(k.nama),
+            created_at: k.created_at,
+          }));
+          saveToStorage('kecamatan', kecList);
+        }
+
+        // 2. Migrasi aman data lokal non-UUID (sekali per sesi, sebelum mengganti cache)
+        if (!this.hasMigratedLocal) {
+          this.hasMigratedLocal = true;
+          await this.migrateLocalDataToSupabase();
+        }
+
+        const kecById = new Map(kecList.map((k) => [String(k.id), k]));
+
+        // 3. Ambil seluruh tabel utama dari Supabase secara paralel
+        const [resLem, resSis, resPtk, resUpload, resAct] = await Promise.all([
+          fetchAllTableRows(
+            supabase,
+            'lembaga',
+            '*, kecamatan:kecamatan_id (nama)',
+            'nama',
+            true
+          ),
+          fetchAllTableRows(
+            supabase,
+            'siswa',
+            '*, lembaga:lembaga_id (nama, jenjang, kecamatan_id, kecamatan:kecamatan_id (nama))',
+            'created_at',
+            false
+          ),
+          fetchAllTableRows(
+            supabase,
+            'ptk',
+            '*, lembaga:lembaga_id (nama, jenjang, kecamatan_id, kecamatan:kecamatan_id (nama))',
+            'created_at',
+            false
+          ),
+          fetchAllTableRows(
+            supabase,
+            'upload_log',
+            '*, lembaga:lembaga_id (nama)',
+            'created_at',
+            false
+          ),
+          supabase
+            .from('activity_log')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(200),
+        ]);
+
+        // Hitung jumlah siswa aktual & tanggal upload terakhir per lembaga_id
+        const siswaCountByLembaga = new Map<string, number>();
+        if (!resSis.error) {
+          for (const row of resSis.data) {
+            const lid = row.lembaga_id ? String(row.lembaga_id) : '';
+            if (lid) {
+              siswaCountByLembaga.set(
+                lid,
+                (siswaCountByLembaga.get(lid) || 0) + 1
+              );
+            }
+          }
+        }
+
+        const latestUploadByLembaga = new Map<string, string>();
+        if (!resUpload.error) {
+          for (const row of resUpload.data) {
+            const lid = row.lembaga_id ? String(row.lembaga_id) : '';
+            const createdAt = row.created_at ? String(row.created_at) : '';
+            if (!lid || !createdAt) continue;
+            const prev = latestUploadByLembaga.get(lid);
+            if (!prev || createdAt > prev) {
+              latestUploadByLembaga.set(lid, createdAt);
+            }
+          }
+        }
+
+        // 4. Simpan Lembaga dari Supabase sebagai cache otoritatif (tanpa merge data dummy/lama)
+        const lembagaById = new Map<string, Lembaga>();
+        if (!resLem.error) {
+          const statsUpdates: Array<{
+            id: string;
+            total_siswa: number;
+            last_upload: string | null;
+          }> = [];
+
+          const mappedLembaga: Lembaga[] = resLem.data.map((row: any) => {
+            const idStr = String(row.id);
+            const kecId = row.kecamatan_id ? String(row.kecamatan_id) : '';
+            const kecNama =
+              row.kecamatan?.nama ||
+              (kecId ? kecById.get(kecId)?.nama : '') ||
+              row.kecamatan_nama ||
+              '';
+
+            const actualTotalSiswa = !resSis.error
+              ? siswaCountByLembaga.get(idStr) || 0
+              : Number(row.total_siswa ?? 0);
+
+            const dbLastUpload = row.last_upload ? String(row.last_upload) : null;
+            const logLastUpload = latestUploadByLembaga.get(idStr) || null;
+            const resolvedLastUpload =
+              logLastUpload && (!dbLastUpload || logLastUpload > dbLastUpload)
+                ? logLastUpload
+                : dbLastUpload;
+
+            if (
+              (!resSis.error && Number(row.total_siswa ?? -1) !== actualTotalSiswa) ||
+              (resolvedLastUpload && resolvedLastUpload !== dbLastUpload)
+            ) {
+              statsUpdates.push({
+                id: idStr,
+                total_siswa: actualTotalSiswa,
+                last_upload: resolvedLastUpload,
+              });
+            }
+
+            const lem: Lembaga = {
+              id: idStr,
+              nama: String(row.nama || ''),
+              npsn: row.npsn ?? null,
+              jenjang: row.jenjang || 'TK',
+              kecamatan_id: kecId,
+              kecamatan_nama: kecNama,
+              desa: row.desa || '',
+              alamat: row.alamat || '',
+              status: row.status === 'Negeri' ? 'Negeri' : 'Swasta',
+              kontak: row.kontak ?? null,
+              aktif: row.aktif !== undefined ? Boolean(row.aktif) : true,
+              created_at: row.created_at,
+              updated_at: row.updated_at,
+              total_siswa: actualTotalSiswa,
+              last_upload: resolvedLastUpload,
+            };
+            lembagaById.set(idStr, lem);
+            return lem;
+          });
+
+          saveToStorage('lembaga', mappedLembaga);
+
+          if (statsUpdates.length > 0) {
+            void Promise.all(
+              statsUpdates.map((u) =>
+                supabase
+                  .from('lembaga')
+                  .update({
+                    total_siswa: u.total_siswa,
+                    last_upload: u.last_upload,
+                  })
+                  .eq('id', u.id)
+              )
+            );
+          }
+        }
+
+        // 5. Simpan Siswa dari Supabase (ganti cache, tidak menumpuk data dummy/terhapus)
+        if (!resSis.error) {
+          const mappedSiswa: Siswa[] = resSis.data.map((row: any) => {
+            const lemId = row.lembaga_id ? String(row.lembaga_id) : '';
+            const lem = lemId ? lembagaById.get(lemId) : undefined;
+            const kecId = row.lembaga?.kecamatan_id
+              ? String(row.lembaga.kecamatan_id)
+              : lem?.kecamatan_id || '';
+            const kecNama =
+              row.lembaga?.kecamatan?.nama ||
+              lem?.kecamatan_nama ||
+              (kecId ? kecById.get(kecId)?.nama : '') ||
+              '';
+
+            return {
+              id: String(row.id),
+              nisn: row.nisn ?? null,
+              nama: String(row.nama || ''),
+              tanggal_lahir: String(row.tanggal_lahir || ''),
+              alamat: row.alamat || '',
+              nama_ayah: row.nama_ayah || '',
+              nama_ibu: row.nama_ibu || '',
+              lembaga_id: lemId,
+              lembaga_nama: row.lembaga?.nama || lem?.nama || '',
+              jenjang: row.lembaga?.jenjang || lem?.jenjang || 'TK',
+              kecamatan_id: kecId,
+              kecamatan_nama: kecNama,
+              created_at: row.created_at,
+              updated_at: row.updated_at,
+            };
+          });
+          saveToStorage('siswa', mappedSiswa);
+        }
+
+        // 6. Simpan PTK dari Supabase (ganti cache, tidak menumpuk data dummy/terhapus)
+        if (!resPtk.error) {
+          const mappedPtk: PTK[] = resPtk.data.map((row: any) => {
+            const lemId = row.lembaga_id ? String(row.lembaga_id) : '';
+            const lem = lemId ? lembagaById.get(lemId) : undefined;
+            const kecId = row.lembaga?.kecamatan_id
+              ? String(row.lembaga.kecamatan_id)
+              : lem?.kecamatan_id || '';
+            const kecNama =
+              row.lembaga?.kecamatan?.nama ||
+              lem?.kecamatan_nama ||
+              (kecId ? kecById.get(kecId)?.nama : '') ||
+              '';
+
+            return {
+              id: String(row.id),
+              nama: String(row.nama || ''),
+              nuptk: row.nuptk ?? null,
+              jabatan: row.jabatan || 'Guru',
+              alamat: row.alamat || '',
+              no_whatsapp: row.no_whatsapp || '',
+              lembaga_id: lemId,
+              lembaga_nama: row.lembaga?.nama || lem?.nama || '',
+              jenjang: row.lembaga?.jenjang || lem?.jenjang || 'TK',
+              kecamatan_id: kecId,
+              kecamatan_nama: kecNama,
+              created_at: row.created_at,
+              updated_at: row.updated_at,
+            };
+          });
+          saveToStorage('ptk', mappedPtk);
+        }
+
+        // 7. Simpan Upload Log dari Supabase
+        if (!resUpload.error) {
+          const mappedUploads: UploadLog[] = resUpload.data.map((row: any) => {
+            const lemId = row.lembaga_id ? String(row.lembaga_id) : '';
+            const lem = lemId ? lembagaById.get(lemId) : undefined;
+            return {
+              id: String(row.id),
+              lembaga_id: lemId,
+              lembaga_nama: row.lembaga?.nama || lem?.nama || 'Lembaga',
+              user_id: row.user_id ? String(row.user_id) : null,
+              user_nama: row.user_nama || 'Petugas',
+              nama_file: String(row.nama_file || ''),
+              mode: row.mode === 'ganti_semua' ? 'ganti_semua' : 'perbarui',
+              baris_berhasil: Number(row.baris_berhasil ?? 0),
+              baris_gagal: Number(row.baris_gagal ?? 0),
+              created_at: String(row.created_at || new Date().toISOString()),
+            };
+          });
+          saveToStorage('upload_logs', mappedUploads);
+        }
+
+        // 8. Simpan Activity Log dari Supabase
+        if (!resAct.error && Array.isArray(resAct.data)) {
+          saveToStorage('activity_logs', resAct.data);
+        }
+      } catch (e) {
+        console.warn('syncFromSupabase warning:', e);
+      }
+    };
+
+    this.syncInFlight = runSync().finally(() => {
+      this.syncInFlight = null;
+    });
+
+    await this.syncInFlight;
   }
 
   static getKecamatan(): Kecamatan[] {
@@ -452,15 +1389,22 @@ export class AppDataStore {
     jenjang?: string;
     q?: string;
   }): Lembaga[] {
-    const all = loadFromStorage<Lembaga[]>('lembaga', INITIAL_LEMBAGA);
+    const fallback = isSupabaseConfigured() ? [] : INITIAL_LEMBAGA;
+    const all = loadFromStorage<Lembaga[]>('lembaga', fallback);
     const siswaList = this.getSiswaList();
 
-    const enriched = all.map((lem) => {
-      const count = siswaList.filter(
-        (s) => String(s.lembaga_id) === String(lem.id)
-      ).length;
-      return { ...lem, total_siswa: count };
-    });
+    const countByLembaga = new Map<string, number>();
+    for (const s of siswaList) {
+      const lid = String(s.lembaga_id || '');
+      if (lid) {
+        countByLembaga.set(lid, (countByLembaga.get(lid) || 0) + 1);
+      }
+    }
+
+    const enriched = all.map((lem) => ({
+      ...lem,
+      total_siswa: countByLembaga.get(String(lem.id)) ?? 0,
+    }));
 
     return enriched.filter((l) => {
       if (
@@ -486,45 +1430,339 @@ export class AppDataStore {
     return this.getLembagaList().find((l) => String(l.id) === String(id));
   }
 
+  /**
+   * Me-resolve kecamatan_id (UUID, slug 'kec-selo', atau nama kecamatan)
+   * menjadi baris kecamatan ber-UUID valid dari tabel `kecamatan` Supabase.
+   */
+  static async resolveKecamatan(
+    kecamatanId?: string | null,
+    kecamatanNama?: string | null,
+    hintText?: string | null
+  ): Promise<Kecamatan> {
+    let kecList = this.getKecamatan();
+
+    if (isSupabaseConfigured()) {
+      const hasValidUuids = kecList.some((k) => isUuid(k.id));
+      if (!hasValidUuids) {
+        const supabase = createClient();
+        const { data: sbKec, error: sbKecErr } = await supabase
+          .from('kecamatan')
+          .select('*')
+          .order('nama', { ascending: true });
+
+        if (sbKecErr) {
+          throw new Error(
+            `Gagal memuat daftar kecamatan dari Supabase: ${sbKecErr.message}`
+          );
+        }
+        if (Array.isArray(sbKec) && sbKec.length > 0) {
+          kecList = sbKec.map((k: any) => ({
+            id: String(k.id),
+            nama: String(k.nama),
+            created_at: k.created_at,
+          }));
+          saveToStorage('kecamatan', kecList);
+        }
+      }
+    }
+
+    const matchByUuid =
+      kecamatanId && isUuid(kecamatanId)
+        ? kecList.find((k) => String(k.id) === String(kecamatanId).trim())
+        : undefined;
+    if (matchByUuid) return matchByUuid;
+
+    const targetSlug = normalizeKecamatanSlug(kecamatanId);
+    if (targetSlug) {
+      const matchBySlug = kecList.find(
+        (k) => normalizeKecamatanSlug(k.nama) === targetSlug
+      );
+      if (matchBySlug) return matchBySlug;
+    }
+
+    const targetNameSlug = normalizeKecamatanSlug(kecamatanNama);
+    if (targetNameSlug) {
+      const matchByName = kecList.find(
+        (k) => normalizeKecamatanSlug(k.nama) === targetNameSlug
+      );
+      if (matchByName) return matchByName;
+    }
+
+    if (hintText) {
+      const lowerHint = hintText.toLowerCase();
+      if (lowerHint.includes('suroteleng')) {
+        const selo = kecList.find((k) => k.nama.trim().toLowerCase() === 'selo');
+        if (selo) return selo;
+      }
+      const matchByHint = kecList.find((k) =>
+        lowerHint.includes(k.nama.trim().toLowerCase())
+      );
+      if (matchByHint) return matchByHint;
+    }
+
+    if (kecamatanId || kecamatanNama) {
+      throw new Error(
+        `Kecamatan "${kecamatanNama || kecamatanId}" tidak ditemukan di master tabel kecamatan.`
+      );
+    }
+
+    const fallback =
+      kecList.find((k) => k.nama.trim().toLowerCase() === 'boyolali') ||
+      kecList[0];
+
+    if (!fallback || (isSupabaseConfigured() && !isUuid(fallback.id))) {
+      throw new Error(
+        'Master data kecamatan ber-UUID dari Supabase belum tersedia.'
+      );
+    }
+
+    return fallback;
+  }
+
+  static async resolveKecamatanId(
+    kecamatanId?: string | null,
+    kecamatanNama?: string | null,
+    hintText?: string | null
+  ): Promise<string> {
+    const kec = await this.resolveKecamatan(kecamatanId, kecamatanNama, hintText);
+    return kec.id;
+  }
+
   static async addLembaga(data: Partial<Lembaga>): Promise<Lembaga> {
+    const cleanNama = (data.nama || '').trim();
+    if (!cleanNama) {
+      throw new Error('Nama lembaga wajib diisi.');
+    }
+
+    const resolvedKec = await this.resolveKecamatan(
+      data.kecamatan_id,
+      data.kecamatan_nama,
+      cleanNama
+    );
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+
+      if (data.id && isUuid(String(data.id))) {
+        const { data: byId, error: byIdErr } = await supabase
+          .from('lembaga')
+          .select('*, kecamatan:kecamatan_id (nama)')
+          .eq('id', String(data.id))
+          .maybeSingle();
+
+        if (byIdErr) {
+          throw new Error(
+            `Gagal memeriksa data lembaga di Supabase: ${byIdErr.message}`
+          );
+        }
+        if (byId) {
+          const mapped = mapSupabaseLembagaRow(byId, resolvedKec.nama);
+          upsertLembagaInLocalCache(mapped);
+          return mapped;
+        }
+      }
+
+      const { data: existingRows, error: lookupErr } = await supabase
+        .from('lembaga')
+        .select('*, kecamatan:kecamatan_id (nama)')
+        .eq('kecamatan_id', resolvedKec.id)
+        .ilike('nama', cleanNama)
+        .limit(1);
+
+      if (lookupErr) {
+        throw new Error(
+          `Gagal memeriksa duplikasi lembaga di Supabase: ${lookupErr.message}`
+        );
+      }
+
+      if (Array.isArray(existingRows) && existingRows.length > 0) {
+        const mapped = mapSupabaseLembagaRow(existingRows[0], resolvedKec.nama);
+        upsertLembagaInLocalCache(
+          mapped,
+          data.id && !isUuid(String(data.id)) ? [String(data.id)] : []
+        );
+        return mapped;
+      }
+
+      const user = this.getCurrentUser();
+      return await this.saveLembaga(
+        {
+          ...data,
+          id: data.id && isUuid(String(data.id)) ? data.id : undefined,
+          nama: cleanNama,
+          kecamatan_id: resolvedKec.id,
+          kecamatan_nama: resolvedKec.nama,
+        },
+        user
+      );
+    }
+
     const user = this.getCurrentUser();
-    return await this.saveLembaga(data, user);
+    return await this.saveLembaga(
+      {
+        ...data,
+        nama: cleanNama,
+        kecamatan_id: resolvedKec.id,
+        kecamatan_nama: resolvedKec.nama,
+      },
+      user
+    );
   }
 
   static async saveLembaga(
     data: Partial<Lembaga>,
     user: UserProfile
   ): Promise<Lembaga> {
-    const list = loadFromStorage<Lembaga[]>('lembaga', INITIAL_LEMBAGA);
-    const kecList = this.getKecamatan();
-    const kec = kecList.find((k) => String(k.id) === String(data.kecamatan_id));
+    const cleanNama = (data.nama || '').trim() || 'Lembaga Baru';
+    const resolvedKec = await this.resolveKecamatan(
+      data.kecamatan_id,
+      data.kecamatan_nama,
+      cleanNama
+    );
 
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      const nowIso = new Date().toISOString();
+
+      if (!isUuid(resolvedKec.id)) {
+        throw new Error(
+          'Kecamatan ID harus berupa UUID valid dari tabel kecamatan Supabase.'
+        );
+      }
+
+      const basePayload: Record<string, any> = {
+        nama: cleanNama,
+        npsn: data.npsn || null,
+        jenjang: data.jenjang || 'TK',
+        kecamatan_id: resolvedKec.id,
+        desa: (data.desa || '-').trim(),
+        alamat: (data.alamat || '-').trim(),
+        status: data.status === 'Negeri' ? 'Negeri' : 'Swasta',
+        kontak: data.kontak || null,
+        aktif: data.aktif !== undefined ? Boolean(data.aktif) : true,
+      };
+
+      // 1. Update jika ID sudah berupa UUID valid Supabase
+      if (data.id && isUuid(String(data.id))) {
+        const { data: updatedRow, error: updateErr } = await supabase
+          .from('lembaga')
+          .update({
+            ...basePayload,
+            updated_at: nowIso,
+          })
+          .eq('id', String(data.id))
+          .select('*, kecamatan:kecamatan_id (nama)')
+          .single();
+
+        if (updateErr || !updatedRow) {
+          throw new Error(
+            `Gagal memperbarui lembaga di Supabase: ${updateErr?.message || 'Data tidak ditemukan'}`
+          );
+        }
+
+        const mapped = mapSupabaseLembagaRow(updatedRow, resolvedKec.nama);
+        upsertLembagaInLocalCache(mapped);
+        void this.addActivityLog(
+          'UBAH_LEMBAGA',
+          `Memperbarui data lembaga: ${mapped.nama}`,
+          user
+        );
+        return mapped;
+      }
+
+      // 2. Cek apakah lembaga dengan nama & kecamatan yang sama sudah ada di Supabase
+      const { data: existingMatches, error: lookupErr } = await supabase
+        .from('lembaga')
+        .select('*, kecamatan:kecamatan_id (nama)')
+        .eq('kecamatan_id', resolvedKec.id)
+        .ilike('nama', cleanNama)
+        .limit(1);
+
+      if (lookupErr) {
+        throw new Error(
+          `Gagal memeriksa lembaga eksisting di Supabase: ${lookupErr.message}`
+        );
+      }
+
+      const staleIds =
+        data.id && !isUuid(String(data.id)) ? [String(data.id)] : [];
+
+      if (Array.isArray(existingMatches) && existingMatches.length > 0) {
+        const existingRow = existingMatches[0];
+        // Jika dipanggil dengan data edit eksplisit (mis. ada data.id lokal atau perubahan desa/alamat), update baris eksisting tanpa duplikasi
+        const hasExplicitDetail =
+          Boolean(data.id) ||
+          Boolean(data.npsn) ||
+          Boolean(data.kontak) ||
+          (Boolean(data.desa) && data.desa !== '-') ||
+          (Boolean(data.alamat) && data.alamat !== '-');
+
+        if (hasExplicitDetail) {
+          const { data: updatedExisting, error: updateExistingErr } = await supabase
+            .from('lembaga')
+            .update({
+              ...basePayload,
+              updated_at: nowIso,
+            })
+            .eq('id', existingRow.id)
+            .select('*, kecamatan:kecamatan_id (nama)')
+            .single();
+
+          if (updateExistingErr || !updatedExisting) {
+            throw new Error(
+              `Gagal menyinkronkan pembaruan lembaga di Supabase: ${updateExistingErr?.message || 'Unknown error'}`
+            );
+          }
+
+          const mapped = mapSupabaseLembagaRow(updatedExisting, resolvedKec.nama);
+          upsertLembagaInLocalCache(mapped, staleIds);
+          void this.addActivityLog(
+            'UBAH_LEMBAGA',
+            `Memperbarui data lembaga: ${mapped.nama}`,
+            user
+          );
+          return mapped;
+        }
+
+        const mapped = mapSupabaseLembagaRow(existingRow, resolvedKec.nama);
+        upsertLembagaInLocalCache(mapped, staleIds);
+        return mapped;
+      }
+
+      // 3. Insert baru ke Supabase (mewajibkan hasil berhasil, tidak fallback diam-diam ke lem-...)
+      const { data: insertedRow, error: insertErr } = await supabase
+        .from('lembaga')
+        .insert(basePayload)
+        .select('*, kecamatan:kecamatan_id (nama)')
+        .single();
+
+      if (insertErr || !insertedRow?.id) {
+        throw new Error(
+          `Gagal menyimpan lembaga "${cleanNama}" ke Supabase: ${insertErr?.message || 'ID tidak dikembalikan'}`
+        );
+      }
+
+      const mapped = mapSupabaseLembagaRow(insertedRow, resolvedKec.nama);
+      upsertLembagaInLocalCache(mapped, staleIds);
+      void this.addActivityLog(
+        'TAMBAH_LEMBAGA',
+        `Menambahkan lembaga baru: ${mapped.nama}`,
+        user
+      );
+      return mapped;
+    }
+
+    // Fallback offline/demo hanya ketika Supabase belum dikonfigurasi
+    const list = loadFromStorage<Lembaga[]>('lembaga', INITIAL_LEMBAGA);
     if (data.id) {
       const index = list.findIndex((l) => String(l.id) === String(data.id));
       if (index !== -1) {
-        if (isSupabaseConfigured() && isUuid(String(data.id))) {
-          const supabase = createClient();
-          const { error } = await supabase
-            .from('lembaga')
-            .update({
-              nama: data.nama,
-              npsn: data.npsn ?? null,
-              jenjang: data.jenjang,
-              desa: data.desa,
-              alamat: data.alamat,
-              status: data.status,
-              kontak: data.kontak ?? null,
-              aktif: data.aktif !== undefined ? data.aktif : true,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', data.id);
-          if (error) console.warn('Supabase lembaga update error:', error.message);
-        }
-
         list[index] = {
           ...list[index],
           ...data,
-          kecamatan_nama: kec ? kec.nama : list[index].kecamatan_nama,
+          nama: cleanNama,
+          kecamatan_id: resolvedKec.id,
+          kecamatan_nama: resolvedKec.nama,
           updated_at: new Date().toISOString(),
         };
         saveToStorage('lembaga', list);
@@ -537,43 +1775,22 @@ export class AppDataStore {
       }
     }
 
-    let createdId = data.id || `lem-${Date.now()}`;
-    if (isSupabaseConfigured()) {
-      const supabase = createClient();
-      const insertPayload: Record<string, any> = {
-        nama: data.nama || 'Lembaga Baru',
-        npsn: data.npsn || null,
-        jenjang: data.jenjang || 'TK',
-        desa: data.desa || '',
-        alamat: data.alamat || '',
-        status: data.status || 'Swasta',
-        kontak: data.kontak || null,
-        aktif: data.aktif !== undefined ? data.aktif : true,
-      };
-      if (isUuid(data.kecamatan_id)) {
-        insertPayload.kecamatan_id = data.kecamatan_id;
-      }
-
-      const { data: insertedRow, error } = await supabase
-        .from('lembaga')
-        .insert(insertPayload)
-        .select()
-        .single();
-
-      if (!error && insertedRow?.id) {
-        createdId = String(insertedRow.id);
-      } else if (error) {
-        console.warn('Supabase lembaga insert error:', error.message);
-      }
+    const existingLocal = list.find(
+      (l) =>
+        String(l.kecamatan_id || '') === String(resolvedKec.id) &&
+        l.nama.trim().toLowerCase() === cleanNama.toLowerCase()
+    );
+    if (existingLocal) {
+      return existingLocal;
     }
 
     const newLembaga: Lembaga = {
-      id: createdId,
-      nama: data.nama || 'Lembaga Baru',
+      id: data.id || `lem-${Date.now()}`,
+      nama: cleanNama,
       npsn: data.npsn || null,
       jenjang: data.jenjang || 'TK',
-      kecamatan_id: data.kecamatan_id || 'kec-boyolali',
-      kecamatan_nama: kec?.nama || data.kecamatan_nama || 'Boyolali',
+      kecamatan_id: resolvedKec.id,
+      kecamatan_nama: resolvedKec.nama,
       desa: data.desa || '',
       alamat: data.alamat || '',
       status: data.status || 'Swasta',
@@ -600,7 +1817,8 @@ export class AppDataStore {
     jenjang?: string;
     q?: string;
   }): Siswa[] {
-    let list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
+    const fallback = isSupabaseConfigured() ? [] : INITIAL_SISWA;
+    let list = loadFromStorage<Siswa[]>('siswa', fallback);
 
     if (filter?.kecamatan_id) {
       list = list.filter(
@@ -630,50 +1848,155 @@ export class AppDataStore {
     return list;
   }
 
+  private static async resolveTargetLembaga(
+    lembagaId: string | undefined,
+    user: UserProfile
+  ): Promise<Lembaga> {
+    let targetId = String(lembagaId || '').trim();
+    let lem = targetId ? this.getLembagaById(targetId) : undefined;
+
+    if (!lem && normalizeRole(user.role) === 'operator_sekolah') {
+      const resolvedUser = await this.ensureOperatorLembaga(user);
+      targetId = String(resolvedUser.lembaga_id || targetId || '').trim();
+      if (targetId) {
+        lem = this.getLembagaById(targetId);
+      }
+    }
+
+    if (!lem && user.lembaga_id) {
+      lem = this.getLembagaById(String(user.lembaga_id));
+    }
+
+    if (!lem) {
+      throw new Error('Lembaga tidak ditemukan. Pastikan akun atau pilihan lembaga sudah valid.');
+    }
+
+    if (isSupabaseConfigured() && !isUuid(lem.id)) {
+      lem = await this.addLembaga({
+        nama: lem.nama,
+        jenjang: lem.jenjang,
+        npsn: lem.npsn,
+        alamat: lem.alamat,
+        kecamatan_id: lem.kecamatan_id || lem.kecamatan_nama || user.kecamatan_id || user.kecamatan_nama,
+        kecamatan_nama: lem.kecamatan_nama || user.kecamatan_nama,
+      });
+    }
+
+    if (isSupabaseConfigured() && !isUuid(lem.id)) {
+      throw new Error('Lembaga belum memiliki UUID yang valid di Supabase.');
+    }
+
+    return lem;
+  }
+
   static async saveSiswa(
     data: Partial<Siswa>,
     user: UserProfile
   ): Promise<Siswa> {
-    const list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
-    const lem = this.getLembagaById(data.lembaga_id || '');
+    const resolvedLem = await this.resolveTargetLembaga(data.lembaga_id, user);
+    const nowIso = new Date().toISOString();
 
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      const targetId = String(data.id || '').trim();
+      let savedRow: any = null;
+      let isUpdate = false;
+
+      if (targetId && isUuid(targetId)) {
+        const updatePayload = {
+          nisn: data.nisn || null,
+          nama: (data.nama || '').trim(),
+          tanggal_lahir: data.tanggal_lahir || '',
+          alamat: (data.alamat || '').trim(),
+          nama_ayah: (data.nama_ayah || '').trim(),
+          nama_ibu: (data.nama_ibu || '').trim(),
+          lembaga_id: resolvedLem.id,
+          updated_at: nowIso,
+        };
+        const { data: updatedRow, error } = await supabase
+          .from('siswa')
+          .update(updatePayload)
+          .eq('id', targetId)
+          .select()
+          .single();
+        if (error || !updatedRow) {
+          throw new Error(error?.message || 'Gagal memperbarui data peserta didik di Supabase.');
+        }
+        savedRow = updatedRow;
+        isUpdate = true;
+      } else {
+        const insertPayload = {
+          nisn: data.nisn || null,
+          nama: (data.nama || '').trim(),
+          tanggal_lahir: data.tanggal_lahir || '',
+          alamat: (data.alamat || '').trim(),
+          nama_ayah: (data.nama_ayah || '').trim(),
+          nama_ibu: (data.nama_ibu || '').trim(),
+          lembaga_id: resolvedLem.id,
+        };
+        const { data: insertedRow, error } = await supabase
+          .from('siswa')
+          .insert(insertPayload)
+          .select()
+          .single();
+        if (error || !insertedRow) {
+          throw new Error(error?.message || 'Gagal menyimpan peserta didik baru ke Supabase.');
+        }
+        savedRow = insertedRow;
+      }
+
+      const savedId = String(savedRow.id);
+      const savedSiswa: Siswa = {
+        id: savedId,
+        nisn: savedRow.nisn ?? null,
+        nama: savedRow.nama ?? data.nama ?? '',
+        tanggal_lahir: savedRow.tanggal_lahir ?? data.tanggal_lahir ?? '',
+        alamat: savedRow.alamat ?? data.alamat ?? '',
+        nama_ayah: savedRow.nama_ayah ?? data.nama_ayah ?? '',
+        nama_ibu: savedRow.nama_ibu ?? data.nama_ibu ?? '',
+        lembaga_id: resolvedLem.id,
+        lembaga_nama: resolvedLem.nama,
+        jenjang: resolvedLem.jenjang,
+        kecamatan_id: resolvedLem.kecamatan_id || '',
+        kecamatan_nama: resolvedLem.kecamatan_nama || '',
+        created_at: savedRow.created_at ?? nowIso,
+        updated_at: savedRow.updated_at ?? nowIso,
+      };
+
+      const currentList = loadFromStorage<Siswa[]>('siswa', []);
+      const filtered = currentList.filter(
+        (s) => String(s.id) !== savedId && (!targetId || String(s.id) !== targetId)
+      );
+      filtered.unshift(savedSiswa);
+      saveToStorage('siswa', filtered);
+
+      await this.syncLembagaStatsInSupabase(supabase, resolvedLem.id, null);
+      await this.addActivityLog(
+        isUpdate ? 'UBAH_SISWA' : 'TAMBAH_SISWA',
+        `${isUpdate ? 'Memperbarui' : 'Menambahkan manual'} peserta didik: ${savedSiswa.nama} (${resolvedLem.nama})`,
+        user
+      );
+      await this.syncFromSupabase(true);
+
+      return this.getSiswaList().find((s) => String(s.id) === savedId) || savedSiswa;
+    }
+
+    const list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
     if (data.id) {
       const idx = list.findIndex((s) => String(s.id) === String(data.id));
       if (idx !== -1) {
-        const nextLembagaId = data.lembaga_id || list[idx].lembaga_id;
-        if (isSupabaseConfigured() && isUuid(String(data.id))) {
-          const supabase = createClient();
-          const updatePayload: Record<string, any> = {
-            nisn: data.nisn ?? null,
-            nama: data.nama,
-            tanggal_lahir: data.tanggal_lahir,
-            alamat: data.alamat,
-            nama_ayah: data.nama_ayah,
-            nama_ibu: data.nama_ibu,
-            updated_at: new Date().toISOString(),
-          };
-          if (isUuid(nextLembagaId)) {
-            updatePayload.lembaga_id = nextLembagaId;
-          }
-          const { error } = await supabase
-            .from('siswa')
-            .update(updatePayload)
-            .eq('id', data.id);
-          if (error) console.warn('Supabase siswa update error:', error.message);
-        }
-
         list[idx] = {
           ...list[idx],
           ...data,
-          lembaga_id: nextLembagaId,
-          lembaga_nama: lem?.nama ?? list[idx].lembaga_nama,
-          jenjang: lem?.jenjang ?? list[idx].jenjang,
-          kecamatan_id: lem?.kecamatan_id ?? list[idx].kecamatan_id ?? undefined,
-          kecamatan_nama: lem?.kecamatan_nama ?? list[idx].kecamatan_nama ?? undefined,
-          updated_at: new Date().toISOString(),
+          lembaga_id: resolvedLem.id,
+          lembaga_nama: resolvedLem.nama,
+          jenjang: resolvedLem.jenjang,
+          kecamatan_id: resolvedLem.kecamatan_id || '',
+          kecamatan_nama: resolvedLem.kecamatan_nama || '',
+          updated_at: nowIso,
         };
         saveToStorage('siswa', list);
-        void this.addActivityLog(
+        await this.addActivityLog(
           'UBAH_SISWA',
           `Memperbarui data peserta didik: ${list[idx].nama}`,
           user
@@ -682,48 +2005,25 @@ export class AppDataStore {
       }
     }
 
-    let createdId = `sis-${Date.now()}`;
-    if (isSupabaseConfigured() && isUuid(data.lembaga_id)) {
-      const supabase = createClient();
-      const { data: insertedRow, error } = await supabase
-        .from('siswa')
-        .insert({
-          nisn: data.nisn || null,
-          nama: data.nama || '',
-          tanggal_lahir: data.tanggal_lahir || '',
-          alamat: data.alamat || '',
-          nama_ayah: data.nama_ayah || '',
-          nama_ibu: data.nama_ibu || '',
-          lembaga_id: data.lembaga_id,
-        })
-        .select()
-        .single();
-      if (!error && insertedRow?.id) {
-        createdId = String(insertedRow.id);
-      } else if (error) {
-        console.warn('Supabase siswa insert error:', error.message);
-      }
-    }
-
     const newSiswa: Siswa = {
-      id: createdId,
+      id: `sis-${Date.now()}`,
       nisn: data.nisn || null,
-      nama: data.nama || '',
+      nama: (data.nama || '').trim(),
       tanggal_lahir: data.tanggal_lahir || '',
-      alamat: data.alamat || '',
-      nama_ayah: data.nama_ayah || '',
-      nama_ibu: data.nama_ibu || '',
-      lembaga_id: data.lembaga_id || '',
-      lembaga_nama: lem?.nama || data.lembaga_nama || '',
-      jenjang: lem?.jenjang || data.jenjang || 'TK',
-      kecamatan_id: lem?.kecamatan_id || data.kecamatan_id || '',
-      kecamatan_nama: lem?.kecamatan_nama || data.kecamatan_nama || '',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      alamat: (data.alamat || '').trim(),
+      nama_ayah: (data.nama_ayah || '').trim(),
+      nama_ibu: (data.nama_ibu || '').trim(),
+      lembaga_id: resolvedLem.id,
+      lembaga_nama: resolvedLem.nama,
+      jenjang: resolvedLem.jenjang,
+      kecamatan_id: resolvedLem.kecamatan_id || '',
+      kecamatan_nama: resolvedLem.kecamatan_nama || '',
+      created_at: nowIso,
+      updated_at: nowIso,
     };
     list.unshift(newSiswa);
     saveToStorage('siswa', list);
-    void this.addActivityLog(
+    await this.addActivityLog(
       'TAMBAH_SISWA',
       `Menambahkan manual peserta didik: ${newSiswa.nama}`,
       user
@@ -732,19 +2032,55 @@ export class AppDataStore {
   }
 
   static async deleteSiswa(id: string, user: UserProfile): Promise<boolean> {
-    const list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
+    const fallback = isSupabaseConfigured() ? [] : INITIAL_SISWA;
+    const list = loadFromStorage<Siswa[]>('siswa', fallback);
     const item = list.find((s) => String(s.id) === String(id));
-    if (!item) return false;
 
-    if (isSupabaseConfigured() && isUuid(String(id))) {
+    if (isSupabaseConfigured()) {
       const supabase = createClient();
-      const { error } = await supabase.from('siswa').delete().eq('id', id);
-      if (error) console.warn('Supabase siswa delete error:', error.message);
+      let targetLembagaId = item?.lembaga_id ? String(item.lembaga_id) : '';
+      let targetNama = item?.nama || id;
+      let targetLembagaNama = item?.lembaga_nama || '';
+
+      if (isUuid(String(id))) {
+        if (!targetLembagaId) {
+          const { data: existingRow } = await supabase
+            .from('siswa')
+            .select('nama, lembaga_id')
+            .eq('id', id)
+            .maybeSingle();
+          if (existingRow) {
+            targetLembagaId = existingRow.lembaga_id ? String(existingRow.lembaga_id) : '';
+            targetNama = existingRow.nama || targetNama;
+          }
+        }
+
+        const { error } = await supabase.from('siswa').delete().eq('id', id);
+        if (error) {
+          throw new Error(`Gagal menghapus data peserta didik di Supabase: ${error.message}`);
+        }
+      }
+
+      const remaining = list.filter((s) => String(s.id) !== String(id));
+      saveToStorage('siswa', remaining);
+
+      if (targetLembagaId && isUuid(targetLembagaId)) {
+        await this.syncLembagaStatsInSupabase(supabase, targetLembagaId, null);
+      }
+
+      await this.addActivityLog(
+        'HAPUS_SISWA',
+        `Menghapus peserta didik: ${targetNama}${targetLembagaNama ? ` (${targetLembagaNama})` : ''}`,
+        user
+      );
+      await this.syncFromSupabase(true);
+      return true;
     }
 
+    if (!item) return false;
     const remaining = list.filter((s) => String(s.id) !== String(id));
     saveToStorage('siswa', remaining);
-    void this.addActivityLog(
+    await this.addActivityLog(
       'HAPUS_SISWA',
       `Menghapus peserta didik: ${item.nama} (${item.lembaga_nama})`,
       user
@@ -758,7 +2094,8 @@ export class AppDataStore {
     jabatan?: string;
     q?: string;
   }): PTK[] {
-    let list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+    const fallback = isSupabaseConfigured() ? [] : INITIAL_PTK;
+    let list = loadFromStorage<PTK[]>('ptk', fallback);
 
     if (filter?.kecamatan_id) {
       list = list.filter(
@@ -791,45 +2128,106 @@ export class AppDataStore {
     data: Partial<PTK>,
     user: UserProfile
   ): Promise<PTK> {
-    const list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
-    const lem = this.getLembagaById(data.lembaga_id || '');
+    const resolvedLem = await this.resolveTargetLembaga(data.lembaga_id, user);
+    const nowIso = new Date().toISOString();
 
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      const targetId = String(data.id || '').trim();
+      let savedRow: any = null;
+      let isUpdate = false;
+
+      if (targetId && isUuid(targetId)) {
+        const updatePayload = {
+          nama: (data.nama || '').trim(),
+          nuptk: data.nuptk || null,
+          jabatan: data.jabatan || 'Guru',
+          alamat: (data.alamat || '').trim(),
+          no_whatsapp: (data.no_whatsapp || '').trim(),
+          lembaga_id: resolvedLem.id,
+          updated_at: nowIso,
+        };
+        const { data: updatedRow, error } = await supabase
+          .from('ptk')
+          .update(updatePayload)
+          .eq('id', targetId)
+          .select()
+          .single();
+        if (error || !updatedRow) {
+          throw new Error(error?.message || 'Gagal memperbarui data PTK di Supabase.');
+        }
+        savedRow = updatedRow;
+        isUpdate = true;
+      } else {
+        const insertPayload = {
+          nama: (data.nama || '').trim(),
+          nuptk: data.nuptk || null,
+          jabatan: data.jabatan || 'Guru',
+          alamat: (data.alamat || '').trim(),
+          no_whatsapp: (data.no_whatsapp || '').trim(),
+          lembaga_id: resolvedLem.id,
+        };
+        const { data: insertedRow, error } = await supabase
+          .from('ptk')
+          .insert(insertPayload)
+          .select()
+          .single();
+        if (error || !insertedRow) {
+          throw new Error(error?.message || 'Gagal menyimpan data PTK baru ke Supabase.');
+        }
+        savedRow = insertedRow;
+      }
+
+      const savedId = String(savedRow.id);
+      const savedPTK: PTK = {
+        id: savedId,
+        nama: savedRow.nama ?? data.nama ?? '',
+        nuptk: savedRow.nuptk ?? null,
+        jabatan: (savedRow.jabatan as 'Kepala Sekolah' | 'Guru') || 'Guru',
+        alamat: savedRow.alamat ?? data.alamat ?? '',
+        no_whatsapp: savedRow.no_whatsapp ?? data.no_whatsapp ?? '',
+        lembaga_id: resolvedLem.id,
+        lembaga_nama: resolvedLem.nama,
+        jenjang: resolvedLem.jenjang,
+        kecamatan_id: resolvedLem.kecamatan_id || '',
+        kecamatan_nama: resolvedLem.kecamatan_nama || '',
+        created_at: savedRow.created_at ?? nowIso,
+        updated_at: savedRow.updated_at ?? nowIso,
+      };
+
+      const currentList = loadFromStorage<PTK[]>('ptk', []);
+      const filtered = currentList.filter(
+        (p) => String(p.id) !== savedId && (!targetId || String(p.id) !== targetId)
+      );
+      filtered.unshift(savedPTK);
+      saveToStorage('ptk', filtered);
+
+      await this.addActivityLog(
+        isUpdate ? 'UBAH_PTK' : 'TAMBAH_PTK',
+        `${isUpdate ? 'Memperbarui' : 'Menambahkan'} data PTK: ${savedPTK.nama} (${resolvedLem.nama})`,
+        user
+      );
+      await this.syncFromSupabase(true);
+
+      return this.getPTKList().find((p) => String(p.id) === savedId) || savedPTK;
+    }
+
+    const list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
     if (data.id) {
       const idx = list.findIndex((p) => String(p.id) === String(data.id));
       if (idx !== -1) {
-        const nextLembagaId = data.lembaga_id || list[idx].lembaga_id;
-        if (isSupabaseConfigured() && isUuid(String(data.id))) {
-          const supabase = createClient();
-          const updatePayload: Record<string, any> = {
-            nama: data.nama,
-            nuptk: data.nuptk ?? null,
-            jabatan: data.jabatan,
-            alamat: data.alamat,
-            no_whatsapp: data.no_whatsapp,
-            updated_at: new Date().toISOString(),
-          };
-          if (isUuid(nextLembagaId)) {
-            updatePayload.lembaga_id = nextLembagaId;
-          }
-          const { error } = await supabase
-            .from('ptk')
-            .update(updatePayload)
-            .eq('id', data.id);
-          if (error) console.warn('Supabase ptk update error:', error.message);
-        }
-
         list[idx] = {
           ...list[idx],
           ...data,
-          lembaga_id: nextLembagaId,
-          lembaga_nama: lem?.nama ?? list[idx].lembaga_nama,
-          jenjang: lem?.jenjang ?? list[idx].jenjang,
-          kecamatan_id: lem?.kecamatan_id ?? list[idx].kecamatan_id ?? undefined,
-          kecamatan_nama: lem?.kecamatan_nama ?? list[idx].kecamatan_nama ?? undefined,
-          updated_at: new Date().toISOString(),
+          lembaga_id: resolvedLem.id,
+          lembaga_nama: resolvedLem.nama,
+          jenjang: resolvedLem.jenjang,
+          kecamatan_id: resolvedLem.kecamatan_id || '',
+          kecamatan_nama: resolvedLem.kecamatan_nama || '',
+          updated_at: nowIso,
         };
         saveToStorage('ptk', list);
-        void this.addActivityLog(
+        await this.addActivityLog(
           'UBAH_PTK',
           `Memperbarui data PTK: ${list[idx].nama}`,
           user
@@ -838,46 +2236,24 @@ export class AppDataStore {
       }
     }
 
-    let createdId = `ptk-${Date.now()}`;
-    if (isSupabaseConfigured() && isUuid(data.lembaga_id)) {
-      const supabase = createClient();
-      const { data: insertedRow, error } = await supabase
-        .from('ptk')
-        .insert({
-          nama: data.nama || '',
-          nuptk: data.nuptk || null,
-          jabatan: data.jabatan || 'Guru',
-          alamat: data.alamat || '',
-          no_whatsapp: data.no_whatsapp || '',
-          lembaga_id: data.lembaga_id,
-        })
-        .select()
-        .single();
-      if (!error && insertedRow?.id) {
-        createdId = String(insertedRow.id);
-      } else if (error) {
-        console.warn('Supabase ptk insert error:', error.message);
-      }
-    }
-
     const newPTK: PTK = {
-      id: createdId,
-      nama: data.nama || '',
+      id: `ptk-${Date.now()}`,
+      nama: (data.nama || '').trim(),
       nuptk: data.nuptk || null,
       jabatan: data.jabatan || 'Guru',
-      alamat: data.alamat || '',
-      no_whatsapp: data.no_whatsapp || '',
-      lembaga_id: data.lembaga_id || '',
-      lembaga_nama: lem?.nama || data.lembaga_nama || '',
-      jenjang: lem?.jenjang || data.jenjang || 'TK',
-      kecamatan_id: lem?.kecamatan_id || data.kecamatan_id || '',
-      kecamatan_nama: lem?.kecamatan_nama || data.kecamatan_nama || '',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      alamat: (data.alamat || '').trim(),
+      no_whatsapp: (data.no_whatsapp || '').trim(),
+      lembaga_id: resolvedLem.id,
+      lembaga_nama: resolvedLem.nama,
+      jenjang: resolvedLem.jenjang,
+      kecamatan_id: resolvedLem.kecamatan_id || '',
+      kecamatan_nama: resolvedLem.kecamatan_nama || '',
+      created_at: nowIso,
+      updated_at: nowIso,
     };
     list.unshift(newPTK);
     saveToStorage('ptk', list);
-    void this.addActivityLog(
+    await this.addActivityLog(
       'TAMBAH_PTK',
       `Menambahkan data PTK: ${newPTK.nama}`,
       user
@@ -886,24 +2262,261 @@ export class AppDataStore {
   }
 
   static async deletePTK(id: string, user: UserProfile): Promise<boolean> {
-    const list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+    const fallback = isSupabaseConfigured() ? [] : INITIAL_PTK;
+    const list = loadFromStorage<PTK[]>('ptk', fallback);
     const item = list.find((p) => String(p.id) === String(id));
-    if (!item) return false;
 
-    if (isSupabaseConfigured() && isUuid(String(id))) {
+    if (isSupabaseConfigured()) {
       const supabase = createClient();
-      const { error } = await supabase.from('ptk').delete().eq('id', id);
-      if (error) console.warn('Supabase ptk delete error:', error.message);
+      let targetNama = item?.nama || id;
+      let targetLembagaNama = item?.lembaga_nama || '';
+
+      if (isUuid(String(id))) {
+        if (!item) {
+          const { data: existingRow } = await supabase
+            .from('ptk')
+            .select('nama')
+            .eq('id', id)
+            .maybeSingle();
+          if (existingRow?.nama) {
+            targetNama = existingRow.nama;
+          }
+        }
+
+        const { error } = await supabase.from('ptk').delete().eq('id', id);
+        if (error) {
+          throw new Error(`Gagal menghapus data PTK di Supabase: ${error.message}`);
+        }
+      }
+
+      const remaining = list.filter((p) => String(p.id) !== String(id));
+      saveToStorage('ptk', remaining);
+      await this.addActivityLog(
+        'HAPUS_PTK',
+        `Menghapus data PTK: ${targetNama}${targetLembagaNama ? ` (${targetLembagaNama})` : ''}`,
+        user
+      );
+      await this.syncFromSupabase(true);
+      return true;
     }
 
+    if (!item) return false;
     const remaining = list.filter((p) => String(p.id) !== String(id));
     saveToStorage('ptk', remaining);
-    void this.addActivityLog(
+    await this.addActivityLog(
       'HAPUS_PTK',
       `Menghapus data PTK: ${item.nama} (${item.lembaga_nama})`,
       user
     );
     return true;
+  }
+
+  static async bulkUpsertPTK(
+    validRows: ParsedPTKExcelRow[],
+    invalidCount: number,
+    lembagaId: string,
+    mode: 'perbarui' | 'ganti_semua',
+    fileName: string,
+    user: UserProfile
+  ): Promise<{ successCount: number; updatedCount: number; insertedCount: number }> {
+    const lem = await this.resolveTargetLembaga(lembagaId, user);
+    const nowIso = new Date().toISOString();
+    let insertedCount = 0;
+    let updatedCount = 0;
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+
+      if (mode === 'ganti_semua') {
+        const { error: deleteErr } = await supabase
+          .from('ptk')
+          .delete()
+          .eq('lembaga_id', lem.id);
+        if (deleteErr) {
+          throw new Error(`Gagal menghapus data PTK lama di Supabase: ${deleteErr.message}`);
+        }
+      }
+
+      const { data: existingRows, error: fetchErr } = await supabase
+        .from('ptk')
+        .select('id, nuptk, nama')
+        .eq('lembaga_id', lem.id);
+      if (fetchErr) {
+        throw new Error(`Gagal membaca data PTK eksisting di Supabase: ${fetchErr.message}`);
+      }
+
+      const existing = (existingRows || []).map((row) => ({
+        id: String(row.id),
+        nuptk: row.nuptk ? String(row.nuptk).trim() : '',
+        nama: String(row.nama || '').toLowerCase().trim(),
+      }));
+
+      const toUpdate: Array<{ id: string; payload: Record<string, any> }> = [];
+      const toInsert: Array<Record<string, any>> = [];
+
+      for (const row of validRows) {
+        const cleanNuptk = row.nuptk ? String(row.nuptk).trim() : '';
+        const cleanNama = String(row.nama || '').trim();
+        const match =
+          mode !== 'ganti_semua'
+            ? existing.find((item) =>
+                cleanNuptk
+                  ? item.nuptk === cleanNuptk
+                  : item.nama === cleanNama.toLowerCase()
+              )
+            : undefined;
+
+        if (match) {
+          toUpdate.push({
+            id: match.id,
+            payload: {
+              nama: cleanNama,
+              nuptk: cleanNuptk || null,
+              jabatan: row.jabatan || 'Guru',
+              alamat: String(row.alamat || '').trim(),
+              no_whatsapp: String(row.no_whatsapp || '').trim(),
+              updated_at: nowIso,
+            },
+          });
+          updatedCount++;
+        } else {
+          toInsert.push({
+            nama: cleanNama,
+            nuptk: cleanNuptk || null,
+            jabatan: row.jabatan || 'Guru',
+            alamat: String(row.alamat || '').trim(),
+            no_whatsapp: String(row.no_whatsapp || '').trim(),
+            lembaga_id: lem.id,
+          });
+          insertedCount++;
+        }
+      }
+
+      for (let i = 0; i < toUpdate.length; i += 20) {
+        const chunk = toUpdate.slice(i, i + 20);
+        const results = await Promise.all(
+          chunk.map((item) =>
+            supabase.from('ptk').update(item.payload).eq('id', item.id)
+          )
+        );
+        const failed = results.find((res) => res.error);
+        if (failed?.error) {
+          throw new Error(`Gagal memperbarui PTK di Supabase: ${failed.error.message}`);
+        }
+      }
+
+      for (let i = 0; i < toInsert.length; i += 200) {
+        const chunk = toInsert.slice(i, i + 200);
+        const { error: insertErr } = await supabase.from('ptk').insert(chunk);
+        if (insertErr) {
+          throw new Error(`Gagal mengunggah batch PTK ke Supabase: ${insertErr.message}`);
+        }
+      }
+
+      const { error: uploadLogErr } = await supabase.from('upload_log').insert({
+        lembaga_id: lem.id,
+        user_id: isUuid(user.id) ? user.id : null,
+        user_nama: user.nama,
+        nama_file: fileName,
+        mode,
+        baris_berhasil: validRows.length,
+        baris_gagal: invalidCount,
+      });
+      if (uploadLogErr) {
+        console.warn('Upload log PTK Supabase warning:', uploadLogErr.message);
+      }
+
+      await this.addActivityLog(
+        'UNGGAH_PTK',
+        `Unggah file PTK ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
+        user
+      );
+      await this.syncFromSupabase(true);
+
+      return {
+        successCount: validRows.length,
+        insertedCount,
+        updatedCount,
+      };
+    }
+
+    let list = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+    if (mode === 'ganti_semua') {
+      list = list.filter((p) => String(p.lembaga_id) !== String(lem.id));
+    }
+
+    for (const row of validRows) {
+      const cleanNuptk = row.nuptk ? String(row.nuptk).trim() : '';
+      const cleanNama = String(row.nama || '').trim();
+      const existingIdx =
+        mode !== 'ganti_semua'
+          ? list.findIndex((p) =>
+              String(p.lembaga_id) === String(lem.id) &&
+              (cleanNuptk
+                ? p.nuptk === cleanNuptk
+                : p.nama.toLowerCase().trim() === cleanNama.toLowerCase())
+            )
+          : -1;
+
+      if (existingIdx !== -1) {
+        list[existingIdx] = {
+          ...list[existingIdx],
+          nama: cleanNama,
+          nuptk: cleanNuptk || null,
+          jabatan: row.jabatan || 'Guru',
+          alamat: String(row.alamat || '').trim(),
+          no_whatsapp: String(row.no_whatsapp || '').trim(),
+          updated_at: nowIso,
+        };
+        updatedCount++;
+      } else {
+        list.push({
+          id: `ptk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          nama: cleanNama,
+          nuptk: cleanNuptk || null,
+          jabatan: row.jabatan || 'Guru',
+          alamat: String(row.alamat || '').trim(),
+          no_whatsapp: String(row.no_whatsapp || '').trim(),
+          lembaga_id: lem.id,
+          lembaga_nama: lem.nama,
+          jenjang: lem.jenjang,
+          kecamatan_id: lem.kecamatan_id || '',
+          kecamatan_nama: lem.kecamatan_nama || '',
+          created_at: nowIso,
+          updated_at: nowIso,
+        });
+        insertedCount++;
+      }
+    }
+
+    saveToStorage('ptk', list);
+
+    const uploadLogs = loadFromStorage<UploadLog[]>('upload_logs', []);
+    uploadLogs.unshift({
+      id: `up-${Date.now()}`,
+      lembaga_id: lem.id,
+      lembaga_nama: lem.nama,
+      user_id: user.id,
+      user_nama: user.nama,
+      nama_file: fileName,
+      mode,
+      baris_berhasil: validRows.length,
+      baris_gagal: invalidCount,
+      created_at: nowIso,
+    });
+    saveToStorage('upload_logs', uploadLogs);
+
+    await this.addActivityLog(
+      'UNGGAH_PTK',
+      `Unggah file PTK ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
+      user
+    );
+
+    return {
+      successCount: validRows.length,
+      insertedCount,
+      updatedCount,
+    };
   }
 
   static async bulkUpsertSiswa(
@@ -914,27 +2527,147 @@ export class AppDataStore {
     fileName: string,
     user: UserProfile
   ): Promise<{ successCount: number; updatedCount: number; insertedCount: number }> {
-    let list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
-    const lem = this.getLembagaById(lembagaId);
-    if (!lem) throw new Error('Lembaga tidak ditemukan');
-
+    const lem = await this.resolveTargetLembaga(lembagaId, user);
+    const nowIso = new Date().toISOString();
     let insertedCount = 0;
     let updatedCount = 0;
 
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+
+      if (mode === 'ganti_semua') {
+        const { error: deleteErr } = await supabase
+          .from('siswa')
+          .delete()
+          .eq('lembaga_id', lem.id);
+        if (deleteErr) {
+          throw new Error(`Gagal menghapus data siswa lama di Supabase: ${deleteErr.message}`);
+        }
+      }
+
+      const { data: existingRows, error: fetchErr } = await supabase
+        .from('siswa')
+        .select('id, nisn, nama, tanggal_lahir')
+        .eq('lembaga_id', lem.id);
+      if (fetchErr) {
+        throw new Error(`Gagal membaca data siswa eksisting di Supabase: ${fetchErr.message}`);
+      }
+
+      const existing = (existingRows || []).map((row) => ({
+        id: String(row.id),
+        nisn: row.nisn ? String(row.nisn).trim() : '',
+        nama: String(row.nama || '').toLowerCase().trim(),
+        tanggal_lahir: String(row.tanggal_lahir || '').trim(),
+      }));
+
+      const toUpdate: Array<{ id: string; payload: Record<string, any> }> = [];
+      const toInsert: Array<Record<string, any>> = [];
+
+      for (const row of validRows) {
+        const cleanNisn = row.nisn ? String(row.nisn).trim() : '';
+        const cleanNama = String(row.nama || '').trim();
+        const cleanTgl = String(row.tanggal_lahir || '').trim();
+        const match =
+          mode !== 'ganti_semua'
+            ? existing.find((item) =>
+                cleanNisn
+                  ? item.nisn === cleanNisn
+                  : item.nama === cleanNama.toLowerCase() && item.tanggal_lahir === cleanTgl
+              )
+            : undefined;
+
+        if (match) {
+          toUpdate.push({
+            id: match.id,
+            payload: {
+              nisn: cleanNisn || null,
+              nama: cleanNama,
+              tanggal_lahir: cleanTgl,
+              alamat: String(row.alamat || '').trim(),
+              nama_ayah: String(row.nama_ayah || '').trim(),
+              nama_ibu: String(row.nama_ibu || '').trim(),
+              updated_at: nowIso,
+            },
+          });
+          updatedCount++;
+        } else {
+          toInsert.push({
+            nisn: cleanNisn || null,
+            nama: cleanNama,
+            tanggal_lahir: cleanTgl,
+            alamat: String(row.alamat || '').trim(),
+            nama_ayah: String(row.nama_ayah || '').trim(),
+            nama_ibu: String(row.nama_ibu || '').trim(),
+            lembaga_id: lem.id,
+          });
+          insertedCount++;
+        }
+      }
+
+      for (let i = 0; i < toUpdate.length; i += 20) {
+        const chunk = toUpdate.slice(i, i + 20);
+        const results = await Promise.all(
+          chunk.map((item) =>
+            supabase.from('siswa').update(item.payload).eq('id', item.id)
+          )
+        );
+        const failed = results.find((res) => res.error);
+        if (failed?.error) {
+          throw new Error(`Gagal memperbarui data siswa di Supabase: ${failed.error.message}`);
+        }
+      }
+
+      for (let i = 0; i < toInsert.length; i += 200) {
+        const chunk = toInsert.slice(i, i + 200);
+        const { error: insertErr } = await supabase.from('siswa').insert(chunk);
+        if (insertErr) {
+          throw new Error(`Gagal mengunggah batch siswa ke Supabase: ${insertErr.message}`);
+        }
+      }
+
+      const { error: uploadLogErr } = await supabase.from('upload_log').insert({
+        lembaga_id: lem.id,
+        user_id: isUuid(user.id) ? user.id : null,
+        user_nama: user.nama,
+        nama_file: fileName,
+        mode,
+        baris_berhasil: validRows.length,
+        baris_gagal: invalidCount,
+      });
+      if (uploadLogErr) {
+        console.warn('Upload log siswa Supabase warning:', uploadLogErr.message);
+      }
+
+      await this.syncLembagaStatsInSupabase(supabase, lem.id, nowIso);
+      await this.addActivityLog(
+        'UNGGAH_DATA',
+        `Unggah file ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
+        user
+      );
+      await this.syncFromSupabase(true);
+
+      return {
+        successCount: validRows.length,
+        insertedCount,
+        updatedCount,
+      };
+    }
+
+    let list = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
     if (mode === 'ganti_semua') {
-      list = list.filter((s) => String(s.lembaga_id) !== String(lembagaId));
+      list = list.filter((s) => String(s.lembaga_id) !== String(lem.id));
     }
 
     validRows.forEach((row) => {
       let existingIdx = -1;
       if (row.nisn) {
         existingIdx = list.findIndex(
-          (s) => String(s.lembaga_id) === String(lembagaId) && s.nisn === row.nisn
+          (s) => String(s.lembaga_id) === String(lem.id) && s.nisn === row.nisn
         );
       } else {
         existingIdx = list.findIndex(
           (s) =>
-            String(s.lembaga_id) === String(lembagaId) &&
+            String(s.lembaga_id) === String(lem.id) &&
             s.nama.toLowerCase().trim() === row.nama.toLowerCase().trim() &&
             s.tanggal_lahir === row.tanggal_lahir
         );
@@ -949,7 +2682,7 @@ export class AppDataStore {
           alamat: row.alamat,
           nama_ayah: row.nama_ayah,
           nama_ibu: row.nama_ibu,
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         };
         updatedCount++;
       } else {
@@ -966,8 +2699,8 @@ export class AppDataStore {
           jenjang: lem.jenjang,
           kecamatan_id: lem.kecamatan_id || '',
           kecamatan_nama: lem.kecamatan_nama || '',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          created_at: nowIso,
+          updated_at: nowIso,
         });
         insertedCount++;
       }
@@ -976,14 +2709,17 @@ export class AppDataStore {
     saveToStorage('siswa', list);
 
     const lemList = loadFromStorage<Lembaga[]>('lembaga', INITIAL_LEMBAGA);
-    const targetLemIdx = lemList.findIndex((l) => String(l.id) === String(lembagaId));
+    const targetLemIdx = lemList.findIndex((l) => String(l.id) === String(lem.id));
     if (targetLemIdx !== -1) {
-      lemList[targetLemIdx].last_upload = new Date().toISOString();
+      lemList[targetLemIdx].last_upload = nowIso;
+      lemList[targetLemIdx].total_siswa = list.filter(
+        (s) => String(s.lembaga_id) === String(lem.id)
+      ).length;
       saveToStorage('lembaga', lemList);
     }
 
     const uploadLogs = loadFromStorage<UploadLog[]>('upload_logs', []);
-    const newUploadLog: UploadLog = {
+    uploadLogs.unshift({
       id: `up-${Date.now()}`,
       lembaga_id: lem.id,
       lembaga_nama: lem.nama,
@@ -993,9 +2729,8 @@ export class AppDataStore {
       mode,
       baris_berhasil: validRows.length,
       baris_gagal: invalidCount,
-      created_at: new Date().toISOString(),
-    };
-    uploadLogs.unshift(newUploadLog);
+      created_at: nowIso,
+    });
     saveToStorage('upload_logs', uploadLogs);
 
     await this.addActivityLog(
@@ -1003,25 +2738,6 @@ export class AppDataStore {
       `Unggah file ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
       user
     );
-
-    if (typeof window !== 'undefined' && isUuid(lembagaId)) {
-      try {
-        await fetch('/api/siswa/bulk', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            validRows,
-            invalidCount,
-            lembagaId,
-            mode,
-            fileName,
-            user,
-          }),
-        });
-      } catch (e) {
-        console.warn('Background bulk API sync:', e);
-      }
-    }
 
     return {
       successCount: validRows.length,
@@ -1047,33 +2763,44 @@ export class AppDataStore {
     detail: string,
     user: UserProfile
   ): Promise<void> {
+    let createdId = `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let createdAt = new Date().toISOString();
+
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = createClient();
+        const { data: insertedLog, error } = await supabase
+          .from('activity_log')
+          .insert({
+            user_id: isUuid(user.id) ? user.id : null,
+            user_nama: user.nama,
+            user_role: user.role,
+            aksi,
+            detail,
+          })
+          .select('id, created_at')
+          .single();
+        if (!error && insertedLog?.id) {
+          createdId = String(insertedLog.id);
+          createdAt = insertedLog.created_at || createdAt;
+        }
+      } catch (e) {
+        console.warn('Activity log sync:', e);
+      }
+    }
+
     const list = loadFromStorage<ActivityLog[]>('activity_logs', []);
     const newLog: ActivityLog = {
-      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: createdId,
       user_id: user.id,
       user_nama: user.nama,
       user_role: user.role,
       aksi,
       detail,
-      created_at: new Date().toISOString(),
+      created_at: createdAt,
     };
     list.unshift(newLog);
     saveToStorage('activity_logs', list.slice(0, 100));
-
-    if (isSupabaseConfigured()) {
-      try {
-        const supabase = createClient();
-        await supabase.from('activity_log').insert({
-          user_id: isUuid(user.id) ? user.id : null,
-          user_nama: user.nama,
-          user_role: user.role,
-          aksi,
-          detail,
-        });
-      } catch (e) {
-        console.warn('Activity log sync:', e);
-      }
-    }
   }
 
   static getStats(user: UserProfile) {
@@ -1107,8 +2834,8 @@ export class AppDataStore {
       (s) => s.jenjang === 'Posyandu' || s.jenjang === 'SPS'
     ).length;
 
-    const lembagaSudahUnggah = lembagaList.filter((l) =>
-      Boolean(l.last_upload)
+    const lembagaSudahUnggah = lembagaList.filter(
+      (l) => Boolean(l.last_upload) || Number(l.total_siswa ?? 0) > 0
     ).length;
     const lembagaBelumUnggah = totalLembaga - lembagaSudahUnggah;
 

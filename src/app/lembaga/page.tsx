@@ -54,19 +54,23 @@ export default function LembagaPage() {
   const [formAktif, setFormAktif] = useState(true);
   const [formError, setFormError] = useState('');
 
-  const loadData = () => {
-    const user = AppDataStore.getCurrentUser();
-    setCurrentUser(user);
+  const loadData = async () => {
+    let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
+
+    if (role === 'operator_sekolah') {
+      user = await AppDataStore.ensureOperatorLembaga(user);
+    }
+    setCurrentUser(user);
 
     let l = AppDataStore.getLembagaList();
     if (role === 'admin_kecamatan' && user.kecamatan_id) {
       const kecId = String(user.kecamatan_id);
       l = l.filter((item) => String(item.kecamatan_id ?? '') === kecId);
       setSelectedKec(kecId);
-    } else if (role === 'operator_sekolah' && user.lembaga_id) {
-      const lemId = String(user.lembaga_id);
-      l = l.filter((item) => String(item.id) === lemId);
+    } else if (role === 'operator_sekolah') {
+      const lemId = user.lembaga_id ? String(user.lembaga_id) : '';
+      l = lemId ? l.filter((item) => String(item.id) === lemId) : [];
     }
     setLembagaList(l);
 
@@ -77,9 +81,9 @@ export default function LembagaPage() {
 
   useEffect(() => {
     const init = async () => {
-      loadData();
+      await loadData();
       await AppDataStore.syncFromSupabase();
-      loadData();
+      await loadData();
     };
     void init();
   }, []);
@@ -166,18 +170,10 @@ export default function LembagaPage() {
     setIsSaving(true);
     try {
       await AppDataStore.saveLembaga(payload, currentUser);
-
-      fetch('/api/lembaga', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...payload,
-          id: payload.id && !payload.id.startsWith('lem-') ? payload.id : undefined,
-        }),
-      }).catch((err) => console.warn('Sync API lembaga:', err));
+      await AppDataStore.syncFromSupabase(true);
 
       setIsModalOpen(false);
-      loadData();
+      await loadData();
     } catch (err: any) {
       setFormError(err.message || 'Gagal menyimpan profil lembaga.');
     } finally {
@@ -354,7 +350,7 @@ export default function LembagaPage() {
                   </Button>
                 </Link>
 
-                {canEdit && (role === 'admin_dinas' || currentUser.lembaga_id === lem.id) && (
+                {canEdit && (role === 'admin_dinas' || String(currentUser.lembaga_id) === String(lem.id)) && (
                   <Button
                     variant="ghost"
                     size="sm"

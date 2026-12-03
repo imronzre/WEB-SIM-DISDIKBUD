@@ -7,7 +7,7 @@ import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { AppDataStore } from '@/lib/store';
-import { Kecamatan, UserProfile, Lembaga, Siswa } from '@/lib/types';
+import { Kecamatan, UserProfile, normalizeRole } from '@/lib/types';
 
 export default function KecamatanPage() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -17,30 +17,39 @@ export default function KecamatanPage() {
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    const user = AppDataStore.getCurrentUser();
-    setCurrentUser(user);
+    const buildKecamatanStats = () => {
+      const user = AppDataStore.getCurrentUser();
+      setCurrentUser(user);
 
-    const kList = AppDataStore.getKecamatan();
-    const lList = AppDataStore.getLembagaList();
-    const sList = AppDataStore.getSiswaList();
+      const kList = AppDataStore.getKecamatan();
+      const lList = AppDataStore.getLembagaList();
+      const sList = AppDataStore.getSiswaList();
 
-    const enriched = kList.map((k) => {
-      const lemCount = lList.filter((l) => l.kecamatan_id === k.id).length;
-      const sisCount = sList.filter((s) => s.kecamatan_id === k.id).length;
-      return {
-        ...k,
-        total_lembaga: lemCount,
-        total_siswa: sisCount,
-      };
-    });
+      const enriched = kList.map((k) => {
+        const lemCount = lList.filter((l) => String(l.kecamatan_id) === String(k.id)).length;
+        const sisCount = sList.filter((s) => String(s.kecamatan_id) === String(k.id)).length;
+        return {
+          ...k,
+          total_lembaga: lemCount,
+          total_siswa: sisCount,
+        };
+      });
 
-    setKecamatanList(enriched);
+      setKecamatanList(enriched);
+    };
+
+    const init = async () => {
+      buildKecamatanStats();
+      await AppDataStore.syncFromSupabase();
+      buildKecamatanStats();
+    };
+    void init();
   }, []);
 
   if (!currentUser) return null;
 
   // PRD Role Check: Admin only can manage master data kecamatan
-  if (currentUser.role !== 'admin') {
+  if (normalizeRole(currentUser.role) !== 'admin_dinas') {
     return (
       <AppLayout title="Akses Dibatasi">
         <div className="p-8 text-center bg-white rounded-xl border border-slate-200">

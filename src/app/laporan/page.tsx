@@ -20,58 +20,25 @@ import { formatDateIndo, calculateAge } from '@/lib/utils';
 import { exportSiswaToExcel } from '@/lib/excel';
 
 async function resolveOperatorSchool(
-  user: UserProfile,
-  allLembaga: Lembaga[]
-): Promise<Lembaga | undefined> {
-  if (user.lembaga_id) {
-    const byId = allLembaga.find(
-      (item) => String(item.id) === String(user.lembaga_id)
+  user: UserProfile
+): Promise<{ user: UserProfile; school: Lembaga | undefined }> {
+  const syncedUser = await AppDataStore.ensureOperatorLembaga(user);
+  const allLembaga = AppDataStore.getLembagaList();
+
+  let school: Lembaga | undefined;
+  if (syncedUser.lembaga_id) {
+    school = allLembaga.find(
+      (item) => String(item.id) === String(syncedUser.lembaga_id)
     );
-    if (byId) return byId;
   }
-
-  const userSchoolName = (user.lembaga_nama ?? '').trim().toLowerCase();
-  if (userSchoolName) {
-    const byName = allLembaga.find(
-      (item) => (item.nama ?? '').trim().toLowerCase() === userSchoolName
+  if (!school && syncedUser.lembaga_nama) {
+    const targetName = syncedUser.lembaga_nama.trim().toLowerCase();
+    school = allLembaga.find(
+      (item) => (item.nama ?? '').trim().toLowerCase() === targetName
     );
-    if (byName) return byName;
   }
 
-  const email = (user.email ?? '').trim().toLowerCase();
-  const namaAkun = (user.nama ?? '').trim().toLowerCase();
-
-  if (
-    email.includes('ampel') ||
-    namaAkun.includes('ampel') ||
-    namaAkun.includes('tk negeri pembina')
-  ) {
-    const existingAmpel = allLembaga.find(
-      (item) =>
-        String(item.id) === 'lem-ampel' ||
-        (item.nama ?? '').trim().toLowerCase() === 'tk negeri pembina ampel'
-    );
-    if (existingAmpel) return existingAmpel;
-
-    return await AppDataStore.addLembaga({
-      id: user.lembaga_id || 'lem-ampel',
-      nama: user.lembaga_nama || 'TK Negeri Pembina Ampel',
-      kecamatan_id: user.kecamatan_id || 'kec-ampel',
-      kecamatan_nama: user.kecamatan_nama || 'Ampel',
-      jenjang: 'TK',
-    });
-  }
-
-  if (user.lembaga_nama) {
-    return await AppDataStore.addLembaga({
-      id: user.lembaga_id || undefined,
-      nama: user.lembaga_nama,
-      kecamatan_id: user.kecamatan_id,
-      kecamatan_nama: user.kecamatan_nama,
-    });
-  }
-
-  return undefined;
+  return { user: syncedUser, school };
 }
 
 export default function LaporanPage() {
@@ -89,12 +56,15 @@ export default function LaporanPage() {
     let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
 
-    const allLembaga = AppDataStore.getLembagaList();
+    let allLembaga = AppDataStore.getLembagaList();
     const allKecamatan = AppDataStore.getKecamatan();
     const allSiswa = AppDataStore.getSiswaList();
 
     if (role === 'operator_sekolah') {
-      const resolvedSchool = await resolveOperatorSchool(user, allLembaga);
+      const { user: ensuredUser, school: resolvedSchool } = await resolveOperatorSchool(user);
+      user = ensuredUser;
+      allLembaga = AppDataStore.getLembagaList();
+
       const ownLembagaId = resolvedSchool
         ? String(resolvedSchool.id)
         : user.lembaga_id
@@ -107,23 +77,6 @@ export default function LaporanPage() {
       )
         .trim()
         .toLowerCase();
-
-      if (
-        resolvedSchool &&
-        (String(user.lembaga_id || '') !== String(resolvedSchool.id) ||
-          !user.kecamatan_id)
-      ) {
-        user = {
-          ...user,
-          lembaga_id: String(resolvedSchool.id),
-          lembaga_nama: resolvedSchool.nama,
-          kecamatan_id: resolvedSchool.kecamatan_id,
-          kecamatan_nama: resolvedSchool.kecamatan_nama,
-        };
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('boyolali_current_user', JSON.stringify(user));
-        }
-      }
 
       setCurrentUser(user);
 

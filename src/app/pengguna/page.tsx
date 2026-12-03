@@ -224,6 +224,8 @@ export default function PenggunaPage() {
     const user = AppDataStore.getCurrentUser();
     setCurrentUser(user);
 
+    await AppDataStore.syncFromSupabase();
+
     const kec = AppDataStore.getKecamatan();
     setKecamatanList(kec);
     if (kec.length > 0 && !formKecamatanId) setFormKecamatanId(kec[0].id);
@@ -384,33 +386,35 @@ export default function PenggunaPage() {
 
     const kecObj = kecamatanList.find((k) => String(k.id) === String(formKecamatanId));
     const matchedLembaga = lembagaList.find(
-      (l) => l.nama.toLowerCase() === cleanLembagaNama.toLowerCase()
+      (l) =>
+        l.nama.trim().toLowerCase() === cleanLembagaNama.toLowerCase() &&
+        (!formKecamatanId || String(l.kecamatan_id || '') === String(formKecamatanId))
     );
 
-    const resolvedKecamatanId = formKecamatanId || matchedLembaga?.kecamatan_id || null;
+    const resolvedKecamatanId =
+      formKecamatanId || matchedLembaga?.kecamatan_id || null;
     const resolvedKecamatanNama =
       kecObj?.nama || matchedLembaga?.kecamatan_nama || null;
-
-    let resolvedLembagaId: string | null = null;
-    if (formRole === 'operator_sekolah') {
-      if (matchedLembaga) {
-        resolvedLembagaId = String(matchedLembaga.id);
-      } else if (typeof (AppDataStore as any).addLembaga === 'function') {
-        const createdLembaga = (AppDataStore as any).addLembaga({
-          nama: cleanLembagaNama,
-          kecamatan_id: resolvedKecamatanId,
-          kecamatan_nama: resolvedKecamatanNama,
-        });
-        resolvedLembagaId = createdLembaga?.id ? String(createdLembaga.id) : null;
-        setLembagaList(AppDataStore.getLembagaList());
-      }
-    }
-
     const resolvedLembagaNama =
       formRole === 'operator_sekolah' ? cleanLembagaNama : null;
 
     setIsSubmitting(true);
     try {
+      let resolvedLembagaId: string | null = null;
+      if (formRole === 'operator_sekolah') {
+        if (matchedLembaga?.id) {
+          resolvedLembagaId = String(matchedLembaga.id);
+        } else {
+          const createdLembaga = await AppDataStore.addLembaga({
+            nama: cleanLembagaNama,
+            kecamatan_id: resolvedKecamatanId,
+            kecamatan_nama: resolvedKecamatanNama,
+          });
+          resolvedLembagaId = createdLembaga?.id ? String(createdLembaga.id) : null;
+          setLembagaList(AppDataStore.getLembagaList());
+        }
+      }
+
       const res = await fetch('/api/pengguna', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -444,17 +448,17 @@ export default function PenggunaPage() {
         role: formRole,
         password: cleanPassword,
         password_status: passwordStatus,
-        kecamatan_id: resolvedKecamatanId,
-        kecamatan_nama: resolvedKecamatanNama,
-        lembaga_id: resolvedLembagaId,
-        lembaga_nama: resolvedLembagaNama,
+        kecamatan_id: data.kecamatan_id ?? resolvedKecamatanId,
+        kecamatan_nama: data.kecamatan_nama ?? resolvedKecamatanNama,
+        lembaga_id: data.lembaga_id ?? resolvedLembagaId,
+        lembaga_nama: data.lembaga_nama ?? resolvedLembagaNama,
         created_at: new Date().toISOString(),
       };
 
       const updated = [newUser, ...usersList];
       persistUsers(updated);
 
-      AppDataStore.addActivityLog(
+      await AppDataStore.addActivityLog(
         'BUAT_AKUN',
         `Membuat akun ${newUser.nama} (${newUser.email}) peran ${newUser.role}${resolvedKecamatanNama ? ` Kec. ${resolvedKecamatanNama}` : ''}`,
         currentUser
@@ -468,8 +472,12 @@ export default function PenggunaPage() {
       showToast(
         `Akun ${newUser.nama} berhasil dibuat${resolvedKecamatanNama ? ` (Kec. ${resolvedKecamatanNama})` : ''}.`
       );
-    } catch {
-      setFormError('Terjadi kesalahan jaringan saat menghubungi /api/pengguna.');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan jaringan saat menghubungi /api/pengguna.';
+      setFormError(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -507,7 +515,7 @@ export default function PenggunaPage() {
       );
 
       persistUsers(updated);
-      AppDataStore.addActivityLog(
+      await AppDataStore.addActivityLog(
         'RESET_PASSWORD_DEFAULT',
         `Mereset kata sandi ${resetTargetUser.nama} (${resetTargetUser.email}) ke default`,
         currentUser
@@ -555,7 +563,7 @@ export default function PenggunaPage() {
       );
       persistUsers(updated);
 
-      AppDataStore.addActivityLog(
+      await AppDataStore.addActivityLog(
         'HAPUS_AKUN',
         `Menghapus akun ${deleteTargetUser.nama} (${deleteTargetUser.email})`,
         currentUser

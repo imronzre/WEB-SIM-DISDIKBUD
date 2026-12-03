@@ -45,73 +45,25 @@ function toValidJenjang(val?: string | null): Jenjang {
 }
 
 async function resolveOperatorSchool(
-    user: UserProfile,
-    allLembaga: Lembaga[]
-): Promise<Lembaga | undefined> {
-    if (user.lembaga_id) {
-        const byId = allLembaga.find(
-            (item) => String(item.id) === String(user.lembaga_id)
+    user: UserProfile
+): Promise<{ user: UserProfile; school: Lembaga | undefined }> {
+    const syncedUser = await AppDataStore.ensureOperatorLembaga(user);
+    const allLembaga = AppDataStore.getLembagaList();
+
+    let school: Lembaga | undefined;
+    if (syncedUser.lembaga_id) {
+        school = allLembaga.find(
+            (item) => String(item.id) === String(syncedUser.lembaga_id)
         );
-        if (byId) return byId;
+    }
+    if (!school && syncedUser.lembaga_nama) {
+        const targetName = syncedUser.lembaga_nama.trim().toLowerCase();
+        school = allLembaga.find(
+            (item) => (item.nama ?? '').trim().toLowerCase() === targetName
+        );
     }
 
-    const explicitSchoolName = (user.lembaga_nama ?? '').trim();
-    const accountName = (user.nama ?? '').trim();
-    const email = (user.email ?? '').trim().toLowerCase();
-
-    const candidateSchoolName =
-        explicitSchoolName ||
-        (accountName &&
-            !accountName.toLowerCase().startsWith('operator ') &&
-            !accountName.toLowerCase().includes('@')
-            ? accountName
-            : '') ||
-        (email.includes('suroteleng') ? 'TK Pertiwi Suroteleng 2' : '') ||
-        (email.includes('ampel') ? 'TK Negeri Pembina Ampel' : '');
-
-    if (candidateSchoolName) {
-        const normalizedCandidate = candidateSchoolName.toLowerCase();
-        const byName = allLembaga.find(
-            (item) => (item.nama ?? '').trim().toLowerCase() === normalizedCandidate
-        );
-        if (byName) return byName;
-
-        const detectedKecId =
-            user.kecamatan_id ||
-            (email.includes('.selo') || normalizedCandidate.includes('suroteleng')
-                ? 'kec-selo'
-                : email.includes('.ampel') || normalizedCandidate.includes('ampel')
-                    ? 'kec-ampel'
-                    : 'kec-boyolali');
-
-        const detectedKecName =
-            user.kecamatan_nama ||
-            (detectedKecId === 'kec-selo'
-                ? 'Selo'
-                : detectedKecId === 'kec-ampel'
-                    ? 'Ampel'
-                    : 'Boyolali');
-
-        const upperName = candidateSchoolName.toUpperCase();
-        const detectedJenjang: 'TK' | 'KB' | 'SPS' | 'TPA' =
-            upperName.includes('KB ') || upperName.startsWith('KB')
-                ? 'KB'
-                : upperName.includes('SPS') || upperName.includes('POSYANDU')
-                    ? 'SPS'
-                    : upperName.includes('TPA')
-                        ? 'TPA'
-                        : 'TK';
-
-        return await AppDataStore.addLembaga({
-            id: user.lembaga_id || undefined,
-            nama: candidateSchoolName,
-            kecamatan_id: detectedKecId,
-            kecamatan_nama: detectedKecName,
-            jenjang: detectedJenjang,
-        });
-    }
-
-    return undefined;
+    return { user: syncedUser, school };
 }
 
 function formatWaLink(rawPhone: string): string {
@@ -180,7 +132,8 @@ function PTKContent() {
         const allPTK = AppDataStore.getPTKList();
 
         if (role === 'operator_sekolah') {
-            const resolvedSchool = await resolveOperatorSchool(user, allLembaga);
+            const { user: ensuredUser, school: resolvedSchool } = await resolveOperatorSchool(user);
+            user = ensuredUser;
             const ownLembagaId = resolvedSchool
                 ? String(resolvedSchool.id)
                 : user.lembaga_id
@@ -195,32 +148,12 @@ function PTKContent() {
                 .trim()
                 .toLowerCase();
 
-            if (
-                resolvedSchool &&
-                (String(user.lembaga_id || '') !== String(resolvedSchool.id) ||
-                    (user.lembaga_nama ?? '') !== resolvedSchool.nama ||
-                    !user.kecamatan_id)
-            ) {
-                user = {
-                    ...user,
-                    lembaga_id: String(resolvedSchool.id),
-                    lembaga_nama: resolvedSchool.nama,
-                    kecamatan_id: resolvedSchool.kecamatan_id,
-                    kecamatan_nama: resolvedSchool.kecamatan_nama,
-                };
-                if (typeof window !== 'undefined') {
-                    localStorage.setItem('boyolali_current_user', JSON.stringify(user));
-                }
-            }
-
             setCurrentUser(user);
 
             const refreshedLembaga = AppDataStore.getLembagaList();
             const ownLembaga = resolvedSchool
                 ? refreshedLembaga.filter(
-                    (item) =>
-                        String(item.id) === String(resolvedSchool.id) ||
-                        (item.nama ?? '').trim().toLowerCase() === ownSchoolName
+                    (item) => String(item.id) === String(resolvedSchool.id)
                 )
                 : ownLembagaId
                     ? refreshedLembaga.filter((item) => String(item.id) === ownLembagaId)
@@ -498,10 +431,7 @@ function PTKContent() {
                 : String(uploadTargetLembagaId || lembagaList[0]?.id || '').trim();
 
         if (!targetId && role === 'operator_sekolah') {
-            const ensuredSchool = await resolveOperatorSchool(
-                currentUser,
-                AppDataStore.getLembagaList()
-            );
+            const { school: ensuredSchool } = await resolveOperatorSchool(currentUser);
             if (ensuredSchool) {
                 targetId = String(ensuredSchool.id);
             }
@@ -515,6 +445,7 @@ function PTKContent() {
         }
 
         const validRows = parsedPtkRows.filter((r) => r.isValid);
+        const invalidCount = parsedPtkRows.filter((r) => !r.isValid).length;
         if (validRows.length === 0) {
             setUploadFeedback('Tidak ada baris PTK valid untuk disimpan.');
             return;
@@ -522,21 +453,14 @@ function PTKContent() {
 
         setIsSavingUpload(true);
         try {
-            let savedCount = 0;
-            for (const row of validRows) {
-                await AppDataStore.savePTK(
-                    {
-                        nama: row.nama,
-                        nuptk: row.nuptk || null,
-                        jabatan: row.jabatan,
-                        alamat: row.alamat,
-                        no_whatsapp: row.no_whatsapp,
-                        lembaga_id: targetId,
-                    },
-                    currentUser
-                );
-                savedCount += 1;
-            }
+            const res = await AppDataStore.bulkUpsertPTK(
+                validRows,
+                invalidCount,
+                targetId,
+                'perbarui',
+                uploadFileName || 'Data_PTK_PAUDNI_Boyolali.xlsx',
+                currentUser
+            );
 
             setIsUploadModalOpen(false);
             setParsedPtkRows([]);
@@ -544,7 +468,9 @@ function PTKContent() {
             setUploadFeedback('');
             setCurrentPage(1);
             await loadData();
-            alert(`Berhasil menyimpan ${savedCount} data PTK.`);
+            alert(
+                `Berhasil menyimpan ${res.successCount} data PTK (${res.insertedCount} baru, ${res.updatedCount} diperbarui).`
+            );
         } catch (err: any) {
             setUploadFeedback(err?.message || 'Gagal menyimpan data Excel PTK.');
         } finally {
@@ -610,10 +536,7 @@ function PTKContent() {
                 : String(formLembagaId || '').trim();
 
         if (!targetLembagaId && role === 'operator_sekolah') {
-            const ensuredSchool = await resolveOperatorSchool(
-                currentUser,
-                AppDataStore.getLembagaList()
-            );
+            const { school: ensuredSchool } = await resolveOperatorSchool(currentUser);
             if (ensuredSchool) {
                 targetLembagaId = String(ensuredSchool.id);
             }
@@ -670,9 +593,14 @@ function PTKContent() {
     };
 
     const handleDeletePTK = async (id: string) => {
-        if (await AppDataStore.deletePTK(id, currentUser)) {
+        try {
+            if (await AppDataStore.deletePTK(id, currentUser)) {
+                setDeleteConfirmId(null);
+                await loadData();
+            }
+        } catch (err: any) {
+            alert(err?.message || 'Gagal menghapus data PTK.');
             setDeleteConfirmId(null);
-            await loadData();
         }
     };
 
