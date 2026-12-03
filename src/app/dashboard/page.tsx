@@ -15,16 +15,21 @@ import {
   Download,
   ArrowRight,
   Printer,
+  Plus,
+  Pencil,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge, JenjangBadge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
 import { AppDataStore } from '@/lib/store';
 import {
   Lembaga,
   UserProfile,
   Kecamatan,
+  Jenjang,
+  StatusLembaga,
   normalizeRole,
 } from '@/lib/types';
 
@@ -91,6 +96,21 @@ export default function DashboardPage() {
   const [lembagaSearch, setLembagaSearch] = useState<string>('');
   const [lembagaJenjang, setLembagaJenjang] =
     useState<LembagaJenjangFilter>('all');
+
+  // Modal Tambah / Edit Lembaga langsung di Dashboard
+  const [isLembagaModalOpen, setIsLembagaModalOpen] = useState(false);
+  const [editingLembaga, setEditingLembaga] = useState<Lembaga | null>(null);
+  const [isSavingLembaga, setIsSavingLembaga] = useState(false);
+  const [formNama, setFormNama] = useState('');
+  const [formNpsn, setFormNpsn] = useState('');
+  const [formJenjang, setFormJenjang] = useState<Jenjang>('TK');
+  const [formKecamatanId, setFormKecamatanId] = useState('');
+  const [formDesa, setFormDesa] = useState('');
+  const [formAlamat, setFormAlamat] = useState('');
+  const [formStatus, setFormStatus] = useState<StatusLembaga>('Swasta');
+  const [formKontak, setFormKontak] = useState('');
+  const [formAktif, setFormAktif] = useState(true);
+  const [formError, setFormError] = useState('');
 
   const lembagaSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -362,6 +382,83 @@ export default function DashboardPage() {
       behavior: 'smooth',
       block: 'start',
     });
+  };
+
+  const handleOpenAddLembaga = () => {
+    setEditingLembaga(null);
+    setFormNama('');
+    setFormNpsn('');
+    setFormJenjang('TK');
+    setFormKecamatanId(
+      focusedKec !== 'all'
+        ? focusedKec
+        : scopedKecamatan[0]?.id
+          ? String(scopedKecamatan[0].id)
+          : ''
+    );
+    setFormDesa('');
+    setFormAlamat('');
+    setFormStatus('Swasta');
+    setFormKontak('');
+    setFormAktif(true);
+    setFormError('');
+    setIsLembagaModalOpen(true);
+  };
+
+  const handleOpenEditLembaga = (lem: Lembaga) => {
+    setEditingLembaga(lem);
+    setFormNama(lem.nama);
+    setFormNpsn(lem.npsn || '');
+    setFormJenjang(lem.jenjang);
+    setFormKecamatanId(lem.kecamatan_id ? String(lem.kecamatan_id) : '');
+    setFormDesa(lem.desa || '');
+    setFormAlamat(lem.alamat || '');
+    setFormStatus(lem.status);
+    setFormKontak(lem.kontak || '');
+    setFormAktif(lem.aktif);
+    setFormError('');
+    setIsLembagaModalOpen(true);
+  };
+
+  const handleSaveLembaga = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingLembaga) return;
+    setFormError('');
+
+    if (!formNama.trim()) {
+      setFormError('Nama lembaga wajib diisi.');
+      return;
+    }
+    if (!formDesa.trim() || !formAlamat.trim()) {
+      setFormError('Desa dan alamat lengkap wajib diisi.');
+      return;
+    }
+
+    setIsSavingLembaga(true);
+    try {
+      await AppDataStore.saveLembaga(
+        {
+          id: editingLembaga ? editingLembaga.id : undefined,
+          nama: formNama.trim(),
+          npsn: formNpsn.trim() || null,
+          jenjang: formJenjang,
+          kecamatan_id: formKecamatanId || null,
+          desa: formDesa.trim(),
+          alamat: formAlamat.trim(),
+          status: formStatus,
+          kontak: formKontak.trim() || null,
+          aktif: formAktif,
+        },
+        currentUser
+      );
+      await AppDataStore.syncFromSupabase(true);
+      setIsLembagaModalOpen(false);
+      await applyScopedDashboardData();
+    } catch (err: any) {
+      setFormError(err?.message || 'Gagal menyimpan data lembaga.');
+    } finally {
+      setIsSavingLembaga(false);
+    }
   };
 
   const handleExportRekapKecamatanExcel = () => {
@@ -909,6 +1006,18 @@ export default function DashboardPage() {
                     >
                       Ekspor Excel
                     </Button>
+                    {isAdminDinas && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={handleOpenAddLembaga}
+                        className="no-print"
+                        leftIcon={<Plus className="w-3.5 h-3.5" />}
+                      >
+                        Tambah Lembaga
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -1051,13 +1160,17 @@ export default function DashboardPage() {
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-3">
-                              {role === 'operator_sekolah' && (
-                                <Link
-                                  href="/lembaga"
-                                  className="text-slate-600 hover:text-slate-900 font-semibold text-xs hover:underline"
+                              {(isAdminDinas ||
+                                (role === 'operator_sekolah' &&
+                                  String(currentUser.lembaga_id || '') === String(lem.id))) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditLembaga(lem)}
+                                  className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 font-semibold text-xs hover:underline no-print"
                                 >
-                                  Profil Lembaga
-                                </Link>
+                                  <Pencil className="w-3 h-3" />
+                                  {role === 'operator_sekolah' ? 'Profil Lembaga' : 'Edit'}
+                                </button>
                               )}
                               <Link
                                 href={`/siswa?lembaga_id=${lem.id}`}
@@ -1175,6 +1288,165 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
       </div>
+
+      {/* Modal Tambah / Ubah Profil Lembaga langsung dari Dashboard */}
+      <Modal
+        isOpen={isLembagaModalOpen}
+        onClose={() => !isSavingLembaga && setIsLembagaModalOpen(false)}
+        title={
+          editingLembaga
+            ? 'Ubah Profil Lembaga Pendidikan'
+            : 'Tambah Lembaga Pendidikan Baru'
+        }
+        description="Perubahan profil lembaga langsung tersimpan ke database Supabase."
+      >
+        <form onSubmit={handleSaveLembaga} className="space-y-4 text-xs">
+          {formError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700">
+              {formError}
+            </div>
+          )}
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Nama Lembaga *
+            </label>
+            <input
+              type="text"
+              required
+              value={formNama}
+              onChange={(e) => setFormNama(e.target.value)}
+              placeholder="Contoh: TK Negeri Pembina Boyolali"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                NPSN (Opsional)
+              </label>
+              <input
+                type="text"
+                value={formNpsn}
+                onChange={(e) => setFormNpsn(e.target.value)}
+                placeholder="Nomor Pokok Sekolah"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Jenjang *
+              </label>
+              <select
+                disabled={!isAdminDinas}
+                value={formJenjang}
+                onChange={(e) => setFormJenjang(e.target.value as Jenjang)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100"
+              >
+                <option value="TK">TK (Taman Kanak-Kanak)</option>
+                <option value="PAUD">PAUD</option>
+                <option value="Posyandu">Posyandu</option>
+                <option value="KB">KB (Kelompok Bermain)</option>
+                <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
+                <option value="TPA">TPA (Taman Penitipan Anak)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Status *
+              </label>
+              <select
+                disabled={!isAdminDinas}
+                value={formStatus}
+                onChange={(e) => setFormStatus(e.target.value as StatusLembaga)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100"
+              >
+                <option value="Swasta">Swasta</option>
+                <option value="Negeri">Negeri</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Kecamatan *
+              </label>
+              <select
+                disabled={!isAdminDinas}
+                value={formKecamatanId}
+                onChange={(e) => setFormKecamatanId(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100"
+              >
+                {scopedKecamatan.map((k) => (
+                  <option key={k.id} value={String(k.id)}>
+                    Kec. {k.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Desa / Kelurahan *
+              </label>
+              <input
+                type="text"
+                required
+                value={formDesa}
+                onChange={(e) => setFormDesa(e.target.value)}
+                placeholder="Nama Desa/Kelurahan"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Alamat Lengkap *
+            </label>
+            <textarea
+              required
+              rows={2}
+              value={formAlamat}
+              onChange={(e) => setFormAlamat(e.target.value)}
+              placeholder="Jalan, Dusun, RT/RW"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Nomor Telepon / WhatsApp
+            </label>
+            <input
+              type="text"
+              value={formKontak}
+              onChange={(e) => setFormKontak(e.target.value)}
+              placeholder="Contoh: 081234567890"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
+            />
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSavingLembaga}
+              onClick={() => setIsLembagaModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={isSavingLembaga}>
+              {editingLembaga ? 'Simpan Perubahan' : 'Tambahkan Lembaga'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </AppLayout>
   );
 }

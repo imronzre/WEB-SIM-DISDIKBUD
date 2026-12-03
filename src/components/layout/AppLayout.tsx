@@ -10,6 +10,7 @@ import {
   School,
   FileText,
   UserCog,
+  History,
   LogOut,
   Menu,
   X,
@@ -21,7 +22,6 @@ import {
   Eye,
   EyeOff,
   CheckCircle2,
-  MapPin,
 } from 'lucide-react';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { UserProfile, normalizeRole } from '@/lib/types';
@@ -334,20 +334,6 @@ export default function AppLayout({
       routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
     {
-      label: 'Data Kecamatan',
-      href: '/kecamatan',
-      icon: MapPin,
-      roles: ['admin_dinas'],
-      routeRoles: ['admin_dinas'],
-    },
-    {
-      label: 'Data Lembaga',
-      href: '/lembaga',
-      icon: School,
-      roles: ['admin_dinas'],
-      routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
-    },
-    {
       label: 'Data Siswa',
       href: '/siswa',
       icon: Users,
@@ -374,6 +360,13 @@ export default function AppLayout({
       icon: UserCog,
       roles: ['admin_dinas'],
       routeRoles: ['admin_dinas'],
+    },
+    {
+      label: 'Log Aktivitas',
+      href: '/log-aktivitas',
+      icon: History,
+      roles: ['admin_dinas'],
+      routeRoles: ['admin_dinas', 'admin_kecamatan', 'operator_sekolah'],
     },
   ];
 
