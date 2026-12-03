@@ -182,6 +182,7 @@ function PTKContent() {
             setSelectedKecamatan('all');
             setSelectedLembaga(ownLembagaId || 'none');
         } else if (role === 'admin_kecamatan') {
+            user = await AppDataStore.ensureOperatorLembaga(user);
             setCurrentUser(user);
             const ownKecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
             const ownKecName = (user.kecamatan_nama ?? '').trim().toLowerCase();

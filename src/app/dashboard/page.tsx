@@ -29,6 +29,22 @@ import {
 
 type JenjangType = 'KB' | 'TK' | 'SPS' | 'TPA';
 type JenjangFilter = 'all' | JenjangType;
+type LembagaJenjangFilter =
+  | 'all'
+  | 'TK'
+  | 'PAUD'
+  | 'Posyandu'
+  | 'KB'
+  | 'SPS'
+  | 'TPA';
+
+function normalizeRecapJenjang(raw?: string | null): JenjangType {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (upper === 'PAUD' || upper === 'KB') return 'KB';
+  if (upper === 'POSYANDU' || upper === 'SPS') return 'SPS';
+  if (upper === 'TPA') return 'TPA';
+  return 'TK';
+}
 
 interface KecamatanRecapRow {
   kecamatanId: string;
@@ -71,12 +87,19 @@ export default function DashboardPage() {
   const [focusedKec, setFocusedKec] = useState<string>('all');
   const [selectedJenjang, setSelectedJenjang] = useState<JenjangFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [lembagaSearch, setLembagaSearch] = useState<string>('');
+  const [lembagaJenjang, setLembagaJenjang] =
+    useState<LembagaJenjangFilter>('all');
 
   const lembagaSectionRef = useRef<HTMLDivElement | null>(null);
 
   const applyScopedDashboardData = async () => {
     let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
+
+    if (role === 'admin_kecamatan') {
+      user = await AppDataStore.ensureOperatorLembaga(user);
+    }
 
     const allKec = AppDataStore.getKecamatan();
     const allLembaga = AppDataStore.getLembagaList();
@@ -124,7 +147,7 @@ export default function DashboardPage() {
               (k.nama ?? '').trim().toLowerCase() === targetKecName)
         )
       );
-      setFocusedKec('all');
+      setFocusedKec(targetKecId || 'all');
     } else {
       setCurrentUser(user);
       setScopedLembaga(allLembaga);
@@ -157,7 +180,7 @@ export default function DashboardPage() {
       const count = Number(lem.total_siswa ?? 0);
       totalSiswa += count;
 
-      const j = String(lem.jenjang).toUpperCase() as JenjangType;
+      const j = normalizeRecapJenjang(lem.jenjang);
       if (j === 'KB') siswaKB += count;
       else if (j === 'TK') siswaTK += count;
       else if (j === 'SPS') siswaSPS += count;
@@ -188,7 +211,7 @@ export default function DashboardPage() {
     };
   }, [scopedLembaga]);
 
-  const filteredLembaga = useMemo(() => {
+  const recapScopedLembaga = useMemo(() => {
     return scopedLembaga.filter((item) => {
       if (
         isAdminDinas &&
@@ -199,13 +222,42 @@ export default function DashboardPage() {
       }
       if (
         selectedJenjang !== 'all' &&
-        String(item.jenjang).toUpperCase() !== selectedJenjang
+        normalizeRecapJenjang(item.jenjang) !== selectedJenjang
       ) {
         return false;
       }
       return true;
     });
   }, [scopedLembaga, isAdminDinas, focusedKec, selectedJenjang]);
+
+  const filteredLembaga = useMemo(() => {
+    const q = lembagaSearch.trim().toLowerCase();
+    return scopedLembaga.filter((item) => {
+      if (
+        isAdminDinas &&
+        focusedKec !== 'all' &&
+        String(item.kecamatan_id) !== focusedKec
+      ) {
+        return false;
+      }
+      if (
+        lembagaJenjang !== 'all' &&
+        String(item.jenjang || '').trim().toLowerCase() !==
+          lembagaJenjang.toLowerCase()
+      ) {
+        return false;
+      }
+      if (q) {
+        const namaMatch = (item.nama ?? '').toLowerCase().includes(q);
+        const npsnMatch = (item.npsn ?? '').toLowerCase().includes(q);
+        const desaMatch = (item.desa ?? '').toLowerCase().includes(q);
+        if (!namaMatch && !npsnMatch && !desaMatch) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [scopedLembaga, isAdminDinas, focusedKec, lembagaJenjang, lembagaSearch]);
 
   const kecamatanRecapRows: KecamatanRecapRow[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -223,7 +275,7 @@ export default function DashboardPage() {
     });
 
     return targetKecamatan.map((kec) => {
-      const lembagaInKec = filteredLembaga.filter(
+      const lembagaInKec = recapScopedLembaga.filter(
         (l) => String(l.kecamatan_id) === String(kec.id)
       );
 
@@ -234,7 +286,7 @@ export default function DashboardPage() {
 
       for (const lem of lembagaInKec) {
         const count = Number(lem.total_siswa ?? 0);
-        const j = String(lem.jenjang).toUpperCase() as JenjangType;
+        const j = normalizeRecapJenjang(lem.jenjang);
         if (j === 'KB') sKB += count;
         else if (j === 'TK') sTK += count;
         else if (j === 'SPS') sSPS += count;
@@ -254,7 +306,7 @@ export default function DashboardPage() {
         totalSiswa,
       };
     });
-  }, [scopedKecamatan, filteredLembaga, isAdminDinas, focusedKec, searchQuery]);
+  }, [scopedKecamatan, recapScopedLembaga, isAdminDinas, focusedKec, searchQuery]);
 
   const recapTotals = useMemo(() => {
     return kecamatanRecapRows.reduce(
@@ -288,6 +340,19 @@ export default function DashboardPage() {
     setSelectedJenjang('all');
     setSearchQuery('');
   };
+
+  const handleResetLembagaFilters = () => {
+    if (isAdminDinas) {
+      setFocusedKec('all');
+    }
+    setLembagaJenjang('all');
+    setLembagaSearch('');
+  };
+
+  const hasLembagaFilter =
+    (isAdminDinas && focusedKec !== 'all') ||
+    lembagaJenjang !== 'all' ||
+    lembagaSearch.trim().length > 0;
 
   const handleFocusKecamatanLembaga = (kecamatanId: string) => {
     if (!isAdminDinas) return;
@@ -372,7 +437,7 @@ export default function DashboardPage() {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Rincian Lembaga');
 
-    const jenjangTag = selectedJenjang === 'all' ? 'Semua' : selectedJenjang;
+    const jenjangTag = lembagaJenjang === 'all' ? 'Semua' : lembagaJenjang;
     const tanggal = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(
       workbook,
@@ -781,27 +846,111 @@ export default function DashboardPage() {
 
           <div ref={lembagaSectionRef}>
             <Card className="overflow-hidden">
-              <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-start gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
-                    <Building2 className="w-4 h-4" />
+              <div className="p-5 border-b border-slate-100 space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
+                      <Building2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">
+                        {role === 'operator_sekolah'
+                          ? 'Lembaga yang Anda Ampu'
+                          : 'Rincian Lembaga / Sekolah'}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {role === 'operator_sekolah'
+                          ? 'Hanya menampilkan lembaga yang diampu akun Anda untuk dikelola datanya'
+                          : 'Cari atau filter lembaga lalu klik jumlah siswa / "Lihat Siswa" untuk membuka data peserta didik'}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">
-                      {role === 'operator_sekolah'
-                        ? 'Lembaga yang Anda Ampu'
-                        : 'Rincian Lembaga / Sekolah'}
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {role === 'operator_sekolah'
-                        ? 'Hanya menampilkan lembaga yang diampu akun Anda untuk dikelola datanya'
-                        : 'Klik jumlah siswa atau tombol "Lihat Siswa" untuk membuka data lengkap peserta didik per lembaga'}
-                    </p>
+
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {role !== 'operator_sekolah' && hasLembagaFilter && (
+                      <button
+                        type="button"
+                        onClick={handleResetLembagaFilters}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Reset Filter
+                      </button>
+                    )}
+                    <Badge variant="default" className="shrink-0 whitespace-nowrap">
+                      {filteredLembaga.length} dari {scopedLembaga.length} Lembaga
+                    </Badge>
                   </div>
                 </div>
-                <Badge variant="default" className="shrink-0">
-                  {filteredLembaga.length} Lembaga
-                </Badge>
+
+                {role !== 'operator_sekolah' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={lembagaSearch}
+                        onChange={(e) => setLembagaSearch(e.target.value)}
+                        placeholder="Cari nama lembaga, NPSN, atau desa..."
+                        aria-label="Cari lembaga, NPSN, atau desa"
+                        className="w-full text-xs border border-slate-200 rounded-lg pl-8 pr-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none transition"
+                      />
+                    </div>
+
+                    <div>
+                      <select
+                        value={isAdminDinas ? focusedKec : (scopedKecamatan[0]?.id ? String(scopedKecamatan[0].id) : focusedKec)}
+                        disabled={!isAdminDinas}
+                        onChange={(e) => setFocusedKec(e.target.value)}
+                        aria-label="Filter Kecamatan Lembaga"
+                        className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none transition disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                      >
+                        {isAdminDinas ? (
+                          <option value="all">Semua Kecamatan</option>
+                        ) : null}
+                        {scopedKecamatan.map((k) => (
+                          <option key={k.id} value={String(k.id)}>
+                            Kec. {k.nama}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <select
+                        value={lembagaJenjang}
+                        onChange={(e) =>
+                          setLembagaJenjang(e.target.value as LembagaJenjangFilter)
+                        }
+                        aria-label="Filter Jenjang Lembaga"
+                        className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none transition"
+                      >
+                        <option value="all">Semua Jenjang</option>
+                        <option value="TK">TK</option>
+                        <option value="PAUD">PAUD</option>
+                        <option value="Posyandu">Posyandu</option>
+                        <option value="KB">KB</option>
+                        <option value="SPS">SPS</option>
+                        <option value="TPA">TPA</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {role !== 'operator_sekolah' && (
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>
+                      Menampilkan <strong className="text-slate-700">{filteredLembaga.length}</strong> dari{' '}
+                      <strong className="text-slate-700">{scopedLembaga.length}</strong> lembaga
+                      {hasLembagaFilter ? ' (filter aktif)' : ''}
+                    </span>
+                    {!isAdminDinas && currentUser.kecamatan_nama && (
+                      <span className="text-indigo-700 font-medium">
+                        Terkunci: Kec. {currentUser.kecamatan_nama}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <CardContent className="p-0 overflow-x-auto">
@@ -822,7 +971,21 @@ export default function DashboardPage() {
                           colSpan={5}
                           className="text-center py-8 text-slate-400"
                         >
-                          Tidak ada data lembaga dalam cakupan akun Anda.
+                          <p>
+                            {hasLembagaFilter
+                              ? 'Tidak ada lembaga yang sesuai dengan kata kunci atau filter yang dipilih.'
+                              : 'Tidak ada data lembaga dalam cakupan akun Anda.'}
+                          </p>
+                          {hasLembagaFilter && role !== 'operator_sekolah' && (
+                            <button
+                              type="button"
+                              onClick={handleResetLembagaFilters}
+                              className="mt-2 inline-flex items-center gap-1 text-blue-700 hover:underline font-semibold"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Reset Filter Lembaga
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ) : (

@@ -35,7 +35,7 @@ import {
   generateErrorReport,
 } from '@/lib/excel';
 
-const VALID_JENJANG = ['TK', 'KB', 'SPS', 'TPA'];
+const VALID_JENJANG = ['TK', 'PAUD', 'POSYANDU', 'KB', 'SPS', 'TPA'];
 
 async function resolveOperatorSchool(
   user: UserProfile
@@ -152,6 +152,7 @@ function SiswaContent() {
       setSelectedKecamatan('all');
       setSelectedLembaga(ownLembagaId || 'none');
     } else if (role === 'admin_kecamatan') {
+      user = await AppDataStore.ensureOperatorLembaga(user);
       setCurrentUser(user);
       const ownKecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
       const ownKecName = (user.kecamatan_nama ?? '').trim().toLowerCase();
@@ -281,11 +282,14 @@ function SiswaContent() {
       return false;
     }
 
-    if (
-      selectedJenjang !== 'all' &&
-      String(s.jenjang || '').toUpperCase() !== selectedJenjang
-    ) {
-      return false;
+    if (selectedJenjang !== 'all') {
+      const sj = String(s.jenjang || '').trim().toUpperCase();
+      const targetJ = String(selectedJenjang).trim().toUpperCase();
+      const matchJenjang =
+        sj === targetJ ||
+        (targetJ === 'KB' && sj === 'PAUD') ||
+        (targetJ === 'SPS' && sj === 'POSYANDU');
+      if (!matchJenjang) return false;
     }
 
     if (searchQuery.trim()) {
@@ -740,6 +744,8 @@ function SiswaContent() {
               >
                 <option value="all">Semua Jenjang</option>
                 <option value="TK">TK (Taman Kanak-Kanak)</option>
+                <option value="PAUD">PAUD</option>
+                <option value="Posyandu">Posyandu</option>
                 <option value="KB">KB (Kelompok Bermain)</option>
                 <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
                 <option value="TPA">TPA (Taman Penitipan Anak)</option>

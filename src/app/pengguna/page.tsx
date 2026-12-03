@@ -517,6 +517,10 @@ export default function PenggunaPage() {
         currentUser
       );
 
+      await AppDataStore.syncFromSupabase(true);
+      setLembagaList(AppDataStore.getLembagaList());
+      setKecamatanList(AppDataStore.getKecamatan());
+
       setFormNama('');
       setFormEmail('');
       setFormLembagaNama('');

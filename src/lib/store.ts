@@ -681,7 +681,8 @@ export class AppDataStore {
           !user.kecamatan_id ||
           !isUuid(user.kecamatan_id) ||
           String(user.lembaga_id || '') !== String(nextUser.lembaga_id || '') ||
-          String(user.kecamatan_id || '') !== String(nextUser.kecamatan_id || '');
+          String(user.kecamatan_id || '') !== String(nextUser.kecamatan_id || '') ||
+          (user.lembaga_nama || '').trim() !== (nextUser.lembaga_nama || '').trim();
 
         if (isSupabaseConfigured() && isUuid(nextUser.id) && needsProfileSync) {
           const supabase = createClient();
@@ -1749,6 +1750,16 @@ export class AppDataStore {
 
         const mapped = mapSupabaseLembagaRow(updatedRow, resolvedKec.nama);
         upsertLembagaInLocalCache(mapped);
+
+        try {
+          await supabase
+            .from('profiles')
+            .update({ kecamatan_id: resolvedKec.id, updated_at: nowIso })
+            .eq('lembaga_id', mapped.id);
+        } catch {
+          // abaikan jika tidak ada profil tertaut
+        }
+
         void this.addActivityLog(
           'UBAH_LEMBAGA',
           `Memperbarui data lembaga: ${mapped.nama}`,

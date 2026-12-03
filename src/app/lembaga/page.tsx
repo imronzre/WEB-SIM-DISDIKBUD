@@ -58,25 +58,42 @@ export default function LembagaPage() {
     let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
 
-    if (role === 'operator_sekolah') {
+    if (role === 'operator_sekolah' || role === 'admin_kecamatan') {
       user = await AppDataStore.ensureOperatorLembaga(user);
     }
     setCurrentUser(user);
 
+    const k = AppDataStore.getKecamatan();
     let l = AppDataStore.getLembagaList();
-    if (role === 'admin_kecamatan' && user.kecamatan_id) {
-      const kecId = String(user.kecamatan_id);
-      l = l.filter((item) => String(item.kecamatan_id ?? '') === kecId);
-      setSelectedKec(kecId);
+
+    if (role === 'admin_kecamatan') {
+      const kecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
+      const kecNama = (user.kecamatan_nama ?? '').trim().toLowerCase();
+      l = l.filter(
+        (item) =>
+          (kecId && String(item.kecamatan_id ?? '') === kecId) ||
+          (kecNama &&
+            (item.kecamatan_nama ?? '').trim().toLowerCase() === kecNama)
+      );
+      setSelectedKec(kecId || 'none');
+      setKecamatanList(
+        k.filter(
+          (item) =>
+            (kecId && String(item.id) === kecId) ||
+            (kecNama && item.nama.trim().toLowerCase() === kecNama)
+        )
+      );
+      setFormKecamatanId(kecId || '');
     } else if (role === 'operator_sekolah') {
       const lemId = user.lembaga_id ? String(user.lembaga_id) : '';
       l = lemId ? l.filter((item) => String(item.id) === lemId) : [];
+      setKecamatanList(k);
+      setFormKecamatanId((prev) => prev || (k[0]?.id ? String(k[0].id) : ''));
+    } else {
+      setKecamatanList(k);
+      setFormKecamatanId((prev) => prev || (k[0]?.id ? String(k[0].id) : ''));
     }
     setLembagaList(l);
-
-    const k = AppDataStore.getKecamatan();
-    setKecamatanList(k);
-    setFormKecamatanId((prev) => prev || (k[0]?.id ? String(k[0].id) : ''));
   };
 
   useEffect(() => {
@@ -419,6 +436,8 @@ export default function LembagaPage() {
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
               >
                 <option value="TK">Taman Kanak-Kanak (TK)</option>
+                <option value="PAUD">PAUD</option>
+                <option value="Posyandu">Posyandu</option>
                 <option value="KB">KB (Kelompok Bermain)</option>
                 <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
                 <option value="TPA">TPA (Taman Penitipan Anak)</option>
