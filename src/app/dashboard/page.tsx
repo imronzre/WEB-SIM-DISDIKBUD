@@ -1064,6 +1064,7 @@ export default function DashboardPage() {
                 setRekapPage(1);
               }}
               itemLabel="kecamatan"
+              showRowLimitInput={false}
             />
           </Card>
 
@@ -1378,6 +1379,7 @@ export default function DashboardPage() {
                   setLembagaPage(1);
                 }}
                 itemLabel="lembaga"
+                showRowLimitInput={false}
               />
             </Card>
           </div>

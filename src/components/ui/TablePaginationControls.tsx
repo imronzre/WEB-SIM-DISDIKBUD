@@ -140,6 +140,7 @@ interface TablePaginationControlsProps {
   onPageChange: (page: number) => void;
   onItemsPerPageChange: (nextLimit: number) => void;
   itemLabel?: string;
+  showRowLimitInput?: boolean;
 }
 
 export const TablePaginationControls: React.FC<TablePaginationControlsProps> = ({
@@ -150,6 +151,7 @@ export const TablePaginationControls: React.FC<TablePaginationControlsProps> = (
   onPageChange,
   onItemsPerPageChange,
   itemLabel = 'data',
+  showRowLimitInput = true,
 }) => {
   if (totalItems === 0) return null;
 
@@ -169,10 +171,12 @@ export const TablePaginationControls: React.FC<TablePaginationControlsProps> = (
           dari <strong className="text-slate-800">{totalItems}</strong> {itemLabel}
         </span>
 
-        <ManualRowLimitField
-          itemsPerPage={itemsPerPage}
-          onItemsPerPageChange={onItemsPerPageChange}
-        />
+        {showRowLimitInput && (
+          <ManualRowLimitField
+            itemsPerPage={itemsPerPage}
+            onItemsPerPageChange={onItemsPerPageChange}
+          />
+        )}
       </div>
 
       <div className="flex items-center justify-between sm:justify-end gap-2">
