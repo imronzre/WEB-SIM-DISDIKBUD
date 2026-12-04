@@ -1747,7 +1747,8 @@ export default function DashboardPage() {
             </p>
             <p className="mt-1.5 text-[11px] text-rose-800">
               Peringatan: Seluruh data siswa ({deleteLembagaTarget?.total_siswa ?? 0} siswa),
-              data PTK, dan riwayat unggah milik lembaga ini akan ikut terhapus secara permanen.
+              data PTK, riwayat unggah, serta akun operator yang terhubung dengan lembaga ini di
+              Manajemen Akun akan ikut terhapus secara permanen.
             </p>
           </div>
 

@@ -1,55 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const UUID_REGEX =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function toValidUuid(val: unknown): string | null {
-    if (typeof val === 'string' && UUID_REGEX.test(val.trim())) {
-        return val.trim();
-    }
-    return null;
-}
-
-function getAdminClient() {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !serviceKey) return null;
-    return createClient(url, serviceKey, {
-        auth: { autoRefreshToken: false, persistSession: false },
-    });
-}
-
-function getAnonClient() {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!url || !anonKey) return null;
-    return createClient(url, anonKey, {
-        auth: { autoRefreshToken: false, persistSession: false },
-    });
-}
-
-async function listAllAuthUsers(supabaseAdmin: NonNullable<ReturnType<typeof getAdminClient>>) {
-    const allUsers: Array<{
-        id: string;
-        email?: string;
-        user_metadata?: Record<string, unknown>;
-        created_at?: string;
-    }> = [];
-    let page = 1;
-    while (true) {
-        const { data: authData, error } = await supabaseAdmin.auth.admin.listUsers({
-            page,
-            perPage: 1000,
-        });
-        if (error) break;
-        const batch = authData?.users || [];
-        allUsers.push(...batch);
-        if (batch.length < 1000) break;
-        page += 1;
-    }
-    return allUsers;
-}
+import {
+    toValidUuid,
+    getAdminClient,
+    getAnonClient,
+    listAllAuthUsers,
+    deleteUserAccountEverywhere,
+} from '@/lib/supabase/admin';
 
 export async function GET() {
     try {
@@ -557,38 +513,12 @@ export async function DELETE(req: NextRequest) {
         }
 
         const body = await req.json().catch(() => ({}));
-        let targetId = toValidUuid(body?.id);
-        const cleanEmail =
-            typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const result = await deleteUserAccountEverywhere(supabaseAdmin, {
+            id: typeof body?.id === 'string' ? body.id : null,
+            email: typeof body?.email === 'string' ? body.email : null,
+        });
 
-        if (!targetId && cleanEmail) {
-            const allAuthUsers = await listAllAuthUsers(supabaseAdmin);
-            const matched = allAuthUsers.find(
-                (u) => (u.email || '').trim().toLowerCase() === cleanEmail
-            );
-            if (matched?.id) {
-                targetId = matched.id;
-            }
-        }
-
-        if (targetId) {
-            const { error: delAuthErr } =
-                await supabaseAdmin.auth.admin.deleteUser(targetId);
-            if (
-                delAuthErr &&
-                !delAuthErr.message.toLowerCase().includes('not found')
-            ) {
-                return NextResponse.json({ error: delAuthErr.message }, { status: 400 });
-            }
-
-            await supabaseAdmin.from('profiles').delete().eq('id', targetId);
-        }
-
-        if (cleanEmail) {
-            await supabaseAdmin.from('profiles').delete().ilike('email', cleanEmail);
-        }
-
-        return NextResponse.json({ ok: true, id: targetId || null });
+        return NextResponse.json({ ok: true, id: result.id });
     } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : 'Terjadi kesalahan server.';
         return NextResponse.json({ error: msg }, { status: 500 });

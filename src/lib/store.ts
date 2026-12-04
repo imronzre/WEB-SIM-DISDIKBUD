@@ -1938,87 +1938,124 @@ export class AppDataStore {
     const cleanId = String(id || '').trim();
     if (!cleanId) return false;
 
-    const fallback = isSupabaseConfigured() ? [] : INITIAL_LEMBAGA;
+    const supabaseActive = isSupabaseConfigured();
+    const fallback = supabaseActive ? [] : INITIAL_LEMBAGA;
     const list = loadFromStorage<Lembaga[]>('lembaga', fallback);
     const targetItem = list.find((l) => String(l.id) === cleanId);
+    if (!supabaseActive && !targetItem) return false;
+
     let targetNama = targetItem?.nama || cleanId;
+    let deletedAccounts: Array<{ id?: string; email?: string; nama?: string }> = [];
 
-    if (isSupabaseConfigured()) {
-      const supabase = createClient();
-      if (isUuid(cleanId)) {
-        if (!targetItem) {
-          const { data: existingLem } = await supabase
-            .from('lembaga')
-            .select('nama')
-            .eq('id', cleanId)
-            .maybeSingle();
-          if (existingLem?.nama) {
-            targetNama = existingLem.nama;
-          }
-        }
+    if (supabaseActive && isUuid(cleanId)) {
+      const res = await fetch('/api/lembaga', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: cleanId, requesterId: user.id }),
+      });
 
-        // Putuskan tautan profiles lalu bersihkan data terkait agar delete lembaga bersih
-        await supabase
-          .from('profiles')
-          .update({ lembaga_id: null, updated_at: new Date().toISOString() })
-          .eq('lembaga_id', cleanId);
-        await supabase.from('siswa').delete().eq('lembaga_id', cleanId);
-        await supabase.from('ptk').delete().eq('lembaga_id', cleanId);
-        await supabase.from('upload_log').delete().eq('lembaga_id', cleanId);
-
-        const { error: delErr } = await supabase
-          .from('lembaga')
-          .delete()
-          .eq('id', cleanId);
-        if (delErr) {
-          throw new Error(`Gagal menghapus lembaga di Supabase: ${delErr.message}`);
-        }
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          payload?.error || 'Gagal menghapus lembaga di Supabase.'
+        );
       }
 
-      saveToStorage(
-        'lembaga',
-        list.filter((l) => String(l.id) !== cleanId)
-      );
-      const cachedSiswa = loadFromStorage<Siswa[]>('siswa', []);
-      saveToStorage(
-        'siswa',
-        cachedSiswa.filter((s) => String(s.lembaga_id) !== cleanId)
-      );
-      const cachedPtk = loadFromStorage<PTK[]>('ptk', []);
-      saveToStorage(
-        'ptk',
-        cachedPtk.filter((p) => String(p.lembaga_id) !== cleanId)
-      );
-
-      await this.addActivityLog(
-        'HAPUS_LEMBAGA',
-        `Menghapus lembaga: ${targetNama}`,
-        user
-      );
-      await this.syncFromSupabase(true);
-      return true;
+      if (typeof payload?.nama === 'string' && payload.nama.trim()) {
+        targetNama = payload.nama.trim();
+      }
+      if (Array.isArray(payload?.deletedAccounts)) {
+        deletedAccounts = payload.deletedAccounts;
+      }
     }
 
-    if (!targetItem) return false;
     saveToStorage(
       'lembaga',
       list.filter((l) => String(l.id) !== cleanId)
     );
-    const cachedSiswa = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
+
+    const cachedSiswa = loadFromStorage<Siswa[]>(
+      'siswa',
+      supabaseActive ? [] : INITIAL_SISWA
+    );
     saveToStorage(
       'siswa',
       cachedSiswa.filter((s) => String(s.lembaga_id) !== cleanId)
     );
-    const cachedPtk = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+
+    const cachedPtk = loadFromStorage<PTK[]>(
+      'ptk',
+      supabaseActive ? [] : INITIAL_PTK
+    );
     saveToStorage(
       'ptk',
       cachedPtk.filter((p) => String(p.lembaga_id) !== cleanId)
     );
+
+    // Hapus juga akun terkait dari cache Manajemen Akun dan catat di daftar terhapus lokal
+    const cachedUsers = loadFromStorage<
+      Array<UserProfile & { password?: string; password_status?: string }>
+    >('users_list', []);
+    const deletedKeys = new Set<string>(
+      loadFromStorage<string[]>('deleted_users', [])
+        .map((k) => String(k || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    for (const acc of deletedAccounts) {
+      if (acc.id) deletedKeys.add(String(acc.id).trim().toLowerCase());
+      if (acc.email) deletedKeys.add(String(acc.email).trim().toLowerCase());
+    }
+
+    const removedLocalAccounts = cachedUsers.filter(
+      (u) => String(u.lembaga_id || '') === cleanId
+    );
+    for (const rem of removedLocalAccounts) {
+      if (rem.id) deletedKeys.add(String(rem.id).trim().toLowerCase());
+      if (rem.email) deletedKeys.add(String(rem.email).trim().toLowerCase());
+      if (
+        !deletedAccounts.some(
+          (a) =>
+            (a.id && String(a.id) === String(rem.id)) ||
+            (a.email &&
+              rem.email &&
+              String(a.email).toLowerCase() === String(rem.email).toLowerCase())
+        )
+      ) {
+        deletedAccounts.push({
+          id: rem.id,
+          email: rem.email || '',
+          nama: rem.nama,
+        });
+      }
+    }
+
+    const remainingUsers = cachedUsers.filter(
+      (u) =>
+        String(u.lembaga_id || '') !== cleanId &&
+        !deletedKeys.has(String(u.id || '').trim().toLowerCase()) &&
+        !deletedKeys.has(String(u.email || '').trim().toLowerCase())
+    );
+    saveToStorage('users_list', remainingUsers);
+    saveToStorage('deleted_users', Array.from(deletedKeys));
+
+    const accountSummary =
+      deletedAccounts.length > 0
+        ? ` beserta ${deletedAccounts.length} akun terkait (${deletedAccounts
+            .map((a) => a.email || a.nama)
+            .filter(Boolean)
+            .join(', ')})`
+        : '';
+
     await this.addActivityLog(
       'HAPUS_LEMBAGA',
-      `Menghapus lembaga: ${targetNama}`,
+      `Menghapus lembaga: ${targetNama}${accountSummary}`,
       user
     );
+
+    if (supabaseActive) {
+      await this.syncFromSupabase(true);
+    }
     return true;
   }
 
