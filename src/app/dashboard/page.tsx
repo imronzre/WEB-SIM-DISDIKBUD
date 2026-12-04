@@ -1065,6 +1065,7 @@ export default function DashboardPage() {
               }}
               itemLabel="kecamatan"
               showRowLimitInput={false}
+              showRangeInfo={false}
             />
           </Card>
 
@@ -1380,6 +1381,7 @@ export default function DashboardPage() {
                 }}
                 itemLabel="lembaga"
                 showRowLimitInput={false}
+                showRangeInfo={false}
               />
             </Card>
           </div>

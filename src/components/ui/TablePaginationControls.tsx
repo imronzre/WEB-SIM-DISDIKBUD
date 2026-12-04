@@ -57,7 +57,7 @@ const ManualRowLimitField: React.FC<ManualRowLimitFieldProps> = ({
 
   return (
     <label className="inline-flex items-center gap-2 text-xs text-slate-600">
-      <span className="font-medium">Tampilkan baris (1–100.000):</span>
+      <span className="font-medium">Tampilkan baris:</span>
       <input
         type="number"
         min={MIN_ROW_LIMIT}
@@ -72,8 +72,8 @@ const ManualRowLimitField: React.FC<ManualRowLimitFieldProps> = ({
             commitDraft(draftLimit);
           }
         }}
-        title="Ketik jumlah baris yang ingin ditampilkan (1 sampai 100.000)"
-        aria-label="Jumlah baris per halaman (1 hingga 100.000)"
+        title="Ketik jumlah baris yang ingin ditampilkan"
+        aria-label="Tampilkan baris"
         className="w-24 px-2.5 py-1 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-md focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none"
       />
     </label>
@@ -141,6 +141,7 @@ interface TablePaginationControlsProps {
   onItemsPerPageChange: (nextLimit: number) => void;
   itemLabel?: string;
   showRowLimitInput?: boolean;
+  showRangeInfo?: boolean;
 }
 
 export const TablePaginationControls: React.FC<TablePaginationControlsProps> = ({
@@ -152,6 +153,7 @@ export const TablePaginationControls: React.FC<TablePaginationControlsProps> = (
   onItemsPerPageChange,
   itemLabel = 'data',
   showRowLimitInput = true,
+  showRangeInfo = true,
 }) => {
   if (totalItems === 0) return null;
 
@@ -159,25 +161,34 @@ export const TablePaginationControls: React.FC<TablePaginationControlsProps> = (
   const safePage = Math.min(Math.max(1, currentPage), safeTotalPages);
   const startItem = (safePage - 1) * itemsPerPage + 1;
   const endItem = Math.min(totalItems, safePage * itemsPerPage);
+  const hasLeftContent = showRangeInfo || showRowLimitInput;
 
   return (
-    <div className="p-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600 no-print">
-      <div className="flex flex-wrap items-center gap-3">
-        <span>
-          Menampilkan{' '}
-          <strong className="text-slate-800">
-            {startItem}–{endItem}
-          </strong>{' '}
-          dari <strong className="text-slate-800">{totalItems}</strong> {itemLabel}
-        </span>
+    <div
+      className={`p-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center ${
+        hasLeftContent ? 'justify-between' : 'justify-end'
+      } gap-3 text-xs text-slate-600 no-print`}
+    >
+      {hasLeftContent && (
+        <div className="flex flex-wrap items-center gap-3">
+          {showRangeInfo && (
+            <span>
+              Menampilkan{' '}
+              <strong className="text-slate-800">
+                {startItem}–{endItem}
+              </strong>{' '}
+              dari <strong className="text-slate-800">{totalItems}</strong> {itemLabel}
+            </span>
+          )}
 
-        {showRowLimitInput && (
-          <ManualRowLimitField
-            itemsPerPage={itemsPerPage}
-            onItemsPerPageChange={onItemsPerPageChange}
-          />
-        )}
-      </div>
+          {showRowLimitInput && (
+            <ManualRowLimitField
+              itemsPerPage={itemsPerPage}
+              onItemsPerPageChange={onItemsPerPageChange}
+            />
+          )}
+        </div>
+      )}
 
       <div className="flex items-center justify-between sm:justify-end gap-2">
         <span>

@@ -914,6 +914,8 @@ function SiswaContent() {
             setCurrentPage(1);
           }}
           itemLabel="siswa"
+          showRowLimitInput={false}
+          showRangeInfo={false}
         />
       </Card>
 

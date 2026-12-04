@@ -926,6 +926,8 @@ function PTKContent() {
                         setCurrentPage(1);
                     }}
                     itemLabel="PTK"
+                    showRowLimitInput={false}
+                    showRangeInfo={false}
                 />
             </Card>
 
