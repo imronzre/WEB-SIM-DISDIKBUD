@@ -15,7 +15,6 @@ import {
   Download,
   ArrowRight,
   Printer,
-  Plus,
   Pencil,
   Trash2,
   UploadCloud,
@@ -400,27 +399,6 @@ export default function DashboardPage() {
     });
   };
 
-  const handleOpenAddLembaga = () => {
-    setEditingLembaga(null);
-    setFormNama('');
-    setFormNpsn('');
-    setFormJenjang('TK');
-    setFormKecamatanId(
-      focusedKec !== 'all'
-        ? focusedKec
-        : scopedKecamatan[0]?.id
-          ? String(scopedKecamatan[0].id)
-          : ''
-    );
-    setFormDesa('');
-    setFormAlamat('');
-    setFormStatus('Swasta');
-    setFormKontak('');
-    setFormAktif(true);
-    setFormError('');
-    setIsLembagaModalOpen(true);
-  };
-
   const handleOpenEditLembaga = (lem: Lembaga) => {
     setEditingLembaga(lem);
     setFormNama(lem.nama);
@@ -438,7 +416,7 @@ export default function DashboardPage() {
 
   const handleSaveLembaga = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSavingLembaga) return;
+    if (!editingLembaga || isSavingLembaga) return;
     setFormError('');
 
     if (!formNama.trim()) {
@@ -1038,28 +1016,16 @@ export default function DashboardPage() {
                       Ekspor Excel
                     </Button>
                     {isAdminDinas && (
-                      <>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setIsLembagaImportOpen(true)}
-                          className="no-print"
-                          leftIcon={<UploadCloud className="w-3.5 h-3.5" />}
-                        >
-                          Unggah Lembaga
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          onClick={handleOpenAddLembaga}
-                          className="no-print"
-                          leftIcon={<Plus className="w-3.5 h-3.5" />}
-                        >
-                          Tambah Lembaga
-                        </Button>
-                      </>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setIsLembagaImportOpen(true)}
+                        className="no-print"
+                        leftIcon={<UploadCloud className="w-3.5 h-3.5" />}
+                      >
+                        Unggah Lembaga
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -1345,15 +1311,11 @@ export default function DashboardPage() {
           </Card>
       </div>
 
-      {/* Modal Tambah / Ubah Profil Lembaga langsung dari Dashboard */}
+      {/* Modal Ubah Profil Lembaga langsung dari Dashboard */}
       <Modal
         isOpen={isLembagaModalOpen}
         onClose={() => !isSavingLembaga && setIsLembagaModalOpen(false)}
-        title={
-          editingLembaga
-            ? 'Ubah Profil Lembaga Pendidikan'
-            : 'Tambah Lembaga Pendidikan Baru'
-        }
+        title="Ubah Profil Lembaga Pendidikan"
         description="Perubahan profil lembaga langsung tersimpan ke database Supabase."
       >
         <form onSubmit={handleSaveLembaga} className="space-y-4 text-xs">
@@ -1498,7 +1460,7 @@ export default function DashboardPage() {
               Batal
             </Button>
             <Button type="submit" variant="primary" size="sm" isLoading={isSavingLembaga}>
-              {editingLembaga ? 'Simpan Perubahan' : 'Tambahkan Lembaga'}
+              Simpan Perubahan
             </Button>
           </div>
         </form>

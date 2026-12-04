@@ -318,21 +318,20 @@ function isUuid(val?: string | null): boolean {
 
 function inferJenjangFromSchoolName(
   nama: string
-): 'TK' | 'KB' | 'SPS' | 'TPA' {
+): 'TK' | 'PAUD' | 'Posyandu' {
   const upper = (nama || '').toUpperCase();
   if (
     upper.includes('KB ') ||
     upper.startsWith('KB') ||
     upper.includes('KELOMPOK BERMAIN') ||
-    upper.includes('PAUD')
+    upper.includes('PAUD') ||
+    upper.includes('TPA') ||
+    upper.includes('PENITIPAN')
   ) {
-    return 'KB';
+    return 'PAUD';
   }
   if (upper.includes('SPS') || upper.includes('POSYANDU')) {
-    return 'SPS';
-  }
-  if (upper.includes('TPA') || upper.includes('PENITIPAN')) {
-    return 'TPA';
+    return 'Posyandu';
   }
   return 'TK';
 }
@@ -1831,11 +1830,30 @@ export class AppDataStore {
       }
 
       // 3. Insert baru ke Supabase (mewajibkan hasil berhasil, tidak fallback diam-diam ke lem-...)
-      const { data: insertedRow, error: insertErr } = await supabase
+      let { data: insertedRow, error: insertErr } = await supabase
         .from('lembaga')
         .insert(basePayload)
         .select('*, kecamatan:kecamatan_id (nama)')
         .single();
+
+      if (insertErr && !insertedRow?.id) {
+        const j = String(basePayload.jenjang || '');
+        const fallbackJenjang =
+          j === 'KB' || j === 'TPA'
+            ? 'PAUD'
+            : j === 'SPS'
+              ? 'Posyandu'
+              : 'TK';
+        if (fallbackJenjang !== j) {
+          const retry = await supabase
+            .from('lembaga')
+            .insert({ ...basePayload, jenjang: fallbackJenjang })
+            .select('*, kecamatan:kecamatan_id (nama)')
+            .single();
+          insertedRow = retry.data;
+          insertErr = retry.error;
+        }
+      }
 
       if (insertErr || !insertedRow?.id) {
         throw new Error(

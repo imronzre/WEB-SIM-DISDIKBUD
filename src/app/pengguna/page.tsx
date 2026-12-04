@@ -13,7 +13,6 @@ import {
   Trash2,
   Eye,
   EyeOff,
-  School,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -405,12 +404,12 @@ export default function PenggunaPage() {
     return (a.nama || '').localeCompare(b.nama || '', 'id');
   });
 
-  const handleOpenAddModalForLembaga = async (targetLem?: Lembaga) => {
+  const handleOpenAddModal = async () => {
     setFormError('');
-    setFormNama(targetLem ? `Operator ${targetLem.nama}` : '');
+    setFormNama('');
     setFormEmail('');
     setFormRole('operator_sekolah');
-    setFormLembagaJenjang(targetLem?.jenjang || 'TK');
+    setFormLembagaJenjang('TK');
     setFormPassword(DEFAULT_PASSWORD);
     setShowFormPassword(false);
     setIsAddModalOpen(true);
@@ -421,13 +420,10 @@ export default function PenggunaPage() {
     setKecamatanList(freshKec);
     setLembagaList(freshLem);
 
-    const matchedTarget = targetLem
-      ? freshLem.find((l) => String(l.id) === String(targetLem.id)) || targetLem
-      : undefined;
     const firstUnlinked = freshLem.find(
       (l) => !operatorLembagaIds.has(String(l.id))
     );
-    const defaultLem = matchedTarget || firstUnlinked || freshLem[0];
+    const defaultLem = firstUnlinked || freshLem[0];
     if (defaultLem) {
       setFormLembagaId(String(defaultLem.id));
       setFormLembagaNama(defaultLem.nama);
@@ -447,8 +443,6 @@ export default function PenggunaPage() {
       }
     }
   };
-
-  const handleOpenAddModal = () => handleOpenAddModalForLembaga();
 
   const handleSelectLembagaOption = (val: string) => {
     setFormLembagaId(val);
@@ -735,10 +729,6 @@ export default function PenggunaPage() {
 
   const lembagaById = new Map(lembagaList.map((l) => [String(l.id), l]));
 
-  const unlinkedLembaga = lembagaList
-    .filter((l) => !operatorLembagaIds.has(String(l.id)))
-    .sort((a, b) => (a.nama || '').localeCompare(b.nama || '', 'id'));
-
   const filteredUsers = usersList.filter((u) => {
     const uRole = normalizeRole(u.role);
     if (roleFilter !== 'all' && uRole !== roleFilter) return false;
@@ -765,7 +755,7 @@ export default function PenggunaPage() {
   return (
     <AppLayout
       title="Manajemen Akun"
-      subtitle="Kelola akun kecamatan, sekolah, dan reset kata sandi"
+      subtitle="Kelola akun kecamatan, sekolah, lembaga baru, dan reset kata sandi"
       breadcrumbs={[{ label: 'Manajemen Akun' }]}
     >
       {alertSuccess && (
@@ -791,56 +781,6 @@ export default function PenggunaPage() {
           Buat Akun Baru
         </Button>
       </div>
-
-      {/* Lembaga Belum Memiliki Akun Operator */}
-      {unlinkedLembaga.length > 0 && (
-        <Card className="mb-6 border-amber-200 bg-amber-50/40">
-          <CardContent className="p-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                  <School className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-900">
-                    Lembaga Belum Memiliki Akun Operator ({unlinkedLembaga.length})
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Klik &ldquo;Buat Akun&rdquo; untuk langsung membuatkan akun operator sekolah bagi lembaga terkait
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
-              {unlinkedLembaga.map((lem) => (
-                <div
-                  key={lem.id}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-amber-200/80 shadow-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 truncate" title={lem.nama}>
-                      {lem.nama}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {lem.jenjang} • Kec. {lem.kecamatan_nama || '-'}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0 text-[11px] py-1 px-2.5 border-amber-300 text-amber-800 hover:bg-amber-100"
-                    onClick={() => void handleOpenAddModalForLembaga(lem)}
-                    leftIcon={<Plus className="w-3 h-3" />}
-                  >
-                    Buat Akun
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       {/* Filter */}
       <Card className="mb-6">
