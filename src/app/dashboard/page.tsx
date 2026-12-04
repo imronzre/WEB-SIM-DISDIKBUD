@@ -79,10 +79,15 @@ async function resolveOperatorSchool(
       (item) => String(item.id) === String(syncedUser.lembaga_id)
     );
   }
-  if (!school && syncedUser.lembaga_nama) {
+  if (!school && !syncedUser.lembaga_id && syncedUser.lembaga_nama) {
     const targetName = syncedUser.lembaga_nama.trim().toLowerCase();
+    const targetKecId = syncedUser.kecamatan_id
+      ? String(syncedUser.kecamatan_id)
+      : '';
     school = allLembaga.find(
-      (item) => (item.nama ?? '').trim().toLowerCase() === targetName
+      (item) =>
+        (item.nama ?? '').trim().toLowerCase() === targetName &&
+        (!targetKecId || String(item.kecamatan_id) === targetKecId)
     );
   }
 

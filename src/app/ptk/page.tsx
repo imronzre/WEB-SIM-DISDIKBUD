@@ -59,10 +59,15 @@ async function resolveOperatorSchool(
             (item) => String(item.id) === String(syncedUser.lembaga_id)
         );
     }
-    if (!school && syncedUser.lembaga_nama) {
+    if (!school && !syncedUser.lembaga_id && syncedUser.lembaga_nama) {
         const targetName = syncedUser.lembaga_nama.trim().toLowerCase();
+        const targetKecId = syncedUser.kecamatan_id
+            ? String(syncedUser.kecamatan_id)
+            : '';
         school = allLembaga.find(
-            (item) => (item.nama ?? '').trim().toLowerCase() === targetName
+            (item) =>
+                (item.nama ?? '').trim().toLowerCase() === targetName &&
+                (!targetKecId || String(item.kecamatan_id) === targetKecId)
         );
     }
 
@@ -145,14 +150,6 @@ function PTKContent() {
                 : user.lembaga_id
                     ? String(user.lembaga_id)
                     : '';
-            const ownSchoolName = (
-                resolvedSchool?.nama ??
-                user.lembaga_nama ??
-                user.nama ??
-                ''
-            )
-                .trim()
-                .toLowerCase();
 
             setCurrentUser(user);
 
@@ -178,12 +175,9 @@ function PTKContent() {
                     : []
             );
             setPtkList(
-                allPTK.filter(
-                    (p) =>
-                        (ownLembagaId && String(p.lembaga_id) === ownLembagaId) ||
-                        (ownSchoolName &&
-                            (p.lembaga_nama ?? '').trim().toLowerCase() === ownSchoolName)
-                )
+                ownLembagaId
+                    ? allPTK.filter((p) => String(p.lembaga_id) === ownLembagaId)
+                    : []
             );
             setSelectedKecamatan('all');
             setSelectedLembaga(ownLembagaId || 'none');
@@ -268,38 +262,25 @@ function PTKContent() {
     const ownSchool = role === 'operator_sekolah' ? lembagaList[0] : undefined;
     const effectiveOperatorLembagaId =
         ownSchool?.id || currentUser.lembaga_id || '';
-    const effectiveOperatorSchoolName = (
-        ownSchool?.nama ??
-        currentUser.lembaga_nama ??
-        currentUser.nama ??
-        ''
-    )
-        .trim()
-        .toLowerCase();
 
     const filteredPTK = ptkList.filter((p) => {
         if (role === 'operator_sekolah') {
-            const matchId =
-                effectiveOperatorLembagaId &&
-                String(p.lembaga_id) === String(effectiveOperatorLembagaId);
-            const matchName =
-                effectiveOperatorSchoolName &&
-                (p.lembaga_nama ?? '').trim().toLowerCase() ===
-                effectiveOperatorSchoolName;
-            if (!matchId && !matchName) return false;
+            if (
+                !effectiveOperatorLembagaId ||
+                String(p.lembaga_id) !== String(effectiveOperatorLembagaId)
+            ) {
+                return false;
+            }
         }
 
         if (role === 'admin_kecamatan') {
             const ownKecId = currentUser.kecamatan_id
                 ? String(currentUser.kecamatan_id)
                 : '';
-            const ownKecName = (currentUser.kecamatan_nama ?? '')
-                .trim()
-                .toLowerCase();
+            const allowedLembagaIds = new Set(lembagaList.map((l) => String(l.id)));
             const matchKec =
                 (ownKecId && String(p.kecamatan_id) === ownKecId) ||
-                (ownKecName &&
-                    (p.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName);
+                allowedLembagaIds.has(String(p.lembaga_id));
             if (!matchKec) return false;
         }
 
@@ -505,9 +486,8 @@ function PTKContent() {
     const handleOpenEdit = (item: PTK) => {
         if (
             role === 'operator_sekolah' &&
-            String(item.lembaga_id) !== String(effectiveOperatorLembagaId) &&
-            (item.lembaga_nama ?? '').trim().toLowerCase() !==
-            effectiveOperatorSchoolName
+            (!effectiveOperatorLembagaId ||
+                String(item.lembaga_id) !== String(effectiveOperatorLembagaId))
         ) {
             return;
         }

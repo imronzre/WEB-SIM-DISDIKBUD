@@ -1957,18 +1957,24 @@ export class AppDataStore {
     lembagaId: string | undefined,
     user: UserProfile
   ): Promise<Lembaga> {
+    const role = normalizeRole(user.role);
     let targetId = String(lembagaId || '').trim();
-    let lem = targetId ? this.getLembagaById(targetId) : undefined;
 
-    if (!lem && normalizeRole(user.role) === 'operator_sekolah') {
+    if (role === 'operator_sekolah') {
       const resolvedUser = await this.ensureOperatorLembaga(user);
-      targetId = String(resolvedUser.lembaga_id || targetId || '').trim();
-      if (targetId) {
-        lem = this.getLembagaById(targetId);
+      const operatorOwnLembagaId = String(resolvedUser.lembaga_id || user.lembaga_id || '').trim();
+      if (!operatorOwnLembagaId) {
+        throw new Error('Akun operator sekolah belum tertaut ke lembaga yang valid.');
       }
+      if (targetId && targetId !== operatorOwnLembagaId) {
+        throw new Error('Akses ditolak: operator sekolah hanya dapat mengelola data lembaganya sendiri.');
+      }
+      targetId = operatorOwnLembagaId;
     }
 
-    if (!lem && user.lembaga_id) {
+    let lem = targetId ? this.getLembagaById(targetId) : undefined;
+
+    if (!lem && role !== 'operator_sekolah' && user.lembaga_id) {
       lem = this.getLembagaById(String(user.lembaga_id));
     }
 
@@ -2137,9 +2143,21 @@ export class AppDataStore {
   }
 
   static async deleteSiswa(id: string, user: UserProfile): Promise<boolean> {
+    const role = normalizeRole(user.role);
+    const resolvedUser =
+      role === 'operator_sekolah' ? await this.ensureOperatorLembaga(user) : user;
+    const operatorLembagaId =
+      role === 'operator_sekolah' ? String(resolvedUser.lembaga_id || '') : '';
+    if (role === 'operator_sekolah' && !operatorLembagaId) {
+      throw new Error('Akun operator sekolah belum tertaut ke lembaga yang valid.');
+    }
+
     const fallback = isSupabaseConfigured() ? [] : INITIAL_SISWA;
     const list = loadFromStorage<Siswa[]>('siswa', fallback);
     const item = list.find((s) => String(s.id) === String(id));
+    if (role === 'operator_sekolah' && item && String(item.lembaga_id) !== operatorLembagaId) {
+      throw new Error('Akses ditolak: siswa ini bukan milik lembaga Anda.');
+    }
 
     if (isSupabaseConfigured()) {
       const supabase = createClient();
@@ -2159,8 +2177,15 @@ export class AppDataStore {
             targetNama = existingRow.nama || targetNama;
           }
         }
+        if (role === 'operator_sekolah' && targetLembagaId && targetLembagaId !== operatorLembagaId) {
+          throw new Error('Akses ditolak: siswa ini bukan milik lembaga Anda.');
+        }
 
-        const { error } = await supabase.from('siswa').delete().eq('id', id);
+        let deleteQuery = supabase.from('siswa').delete().eq('id', id);
+        if (role === 'operator_sekolah') {
+          deleteQuery = deleteQuery.eq('lembaga_id', operatorLembagaId);
+        }
+        const { error } = await deleteQuery;
         if (error) {
           throw new Error(`Gagal menghapus data peserta didik di Supabase: ${error.message}`);
         }
@@ -2371,28 +2396,49 @@ export class AppDataStore {
   }
 
   static async deletePTK(id: string, user: UserProfile): Promise<boolean> {
+    const role = normalizeRole(user.role);
+    const resolvedUser =
+      role === 'operator_sekolah' ? await this.ensureOperatorLembaga(user) : user;
+    const operatorLembagaId =
+      role === 'operator_sekolah' ? String(resolvedUser.lembaga_id || '') : '';
+    if (role === 'operator_sekolah' && !operatorLembagaId) {
+      throw new Error('Akun operator sekolah belum tertaut ke lembaga yang valid.');
+    }
+
     const fallback = isSupabaseConfigured() ? [] : INITIAL_PTK;
     const list = loadFromStorage<PTK[]>('ptk', fallback);
     const item = list.find((p) => String(p.id) === String(id));
+    if (role === 'operator_sekolah' && item && String(item.lembaga_id) !== operatorLembagaId) {
+      throw new Error('Akses ditolak: data PTK ini bukan milik lembaga Anda.');
+    }
 
     if (isSupabaseConfigured()) {
       const supabase = createClient();
       let targetNama = item?.nama || id;
+      let targetLembagaId = item?.lembaga_id ? String(item.lembaga_id) : '';
       let targetLembagaNama = item?.lembaga_nama || '';
 
       if (isUuid(String(id))) {
         if (!item) {
           const { data: existingRow } = await supabase
             .from('ptk')
-            .select('nama')
+            .select('nama, lembaga_id')
             .eq('id', id)
             .maybeSingle();
-          if (existingRow?.nama) {
-            targetNama = existingRow.nama;
+          if (existingRow) {
+            targetNama = existingRow.nama || targetNama;
+            targetLembagaId = existingRow.lembaga_id ? String(existingRow.lembaga_id) : '';
           }
         }
+        if (role === 'operator_sekolah' && targetLembagaId && targetLembagaId !== operatorLembagaId) {
+          throw new Error('Akses ditolak: data PTK ini bukan milik lembaga Anda.');
+        }
 
-        const { error } = await supabase.from('ptk').delete().eq('id', id);
+        let deleteQuery = supabase.from('ptk').delete().eq('id', id);
+        if (role === 'operator_sekolah') {
+          deleteQuery = deleteQuery.eq('lembaga_id', operatorLembagaId);
+        }
+        const { error } = await deleteQuery;
         if (error) {
           throw new Error(`Gagal menghapus data PTK di Supabase: ${error.message}`);
         }
@@ -3377,20 +3423,27 @@ export class AppDataStore {
     let lembagaList = this.getLembagaList();
     let siswaList = this.getSiswaList();
 
-    if (role === 'admin_kecamatan' && user.kecamatan_id) {
-      lembagaList = lembagaList.filter(
-        (l) => String(l.kecamatan_id) === String(user.kecamatan_id)
-      );
-      siswaList = siswaList.filter(
-        (s) => String(s.kecamatan_id) === String(user.kecamatan_id)
-      );
-    } else if (role === 'operator_sekolah' && user.lembaga_id) {
-      lembagaList = lembagaList.filter(
-        (l) => String(l.id) === String(user.lembaga_id)
-      );
-      siswaList = siswaList.filter(
-        (s) => String(s.lembaga_id) === String(user.lembaga_id)
-      );
+    if (role === 'admin_kecamatan') {
+      const kecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
+      lembagaList = kecId
+        ? lembagaList.filter((l) => String(l.kecamatan_id) === kecId)
+        : [];
+      const allowedLembagaIds = new Set(lembagaList.map((l) => String(l.id)));
+      siswaList = kecId
+        ? siswaList.filter(
+            (s) =>
+              String(s.kecamatan_id) === kecId ||
+              allowedLembagaIds.has(String(s.lembaga_id))
+          )
+        : [];
+    } else if (role === 'operator_sekolah') {
+      const lemId = user.lembaga_id ? String(user.lembaga_id) : '';
+      lembagaList = lemId
+        ? lembagaList.filter((l) => String(l.id) === lemId)
+        : [];
+      siswaList = lemId
+        ? siswaList.filter((s) => String(s.lembaga_id) === lemId)
+        : [];
     }
 
     const totalLembaga = lembagaList.length;

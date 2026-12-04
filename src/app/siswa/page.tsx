@@ -52,10 +52,15 @@ async function resolveOperatorSchool(
       (item) => String(item.id) === String(syncedUser.lembaga_id)
     );
   }
-  if (!school && syncedUser.lembaga_nama) {
+  if (!school && !syncedUser.lembaga_id && syncedUser.lembaga_nama) {
     const targetName = syncedUser.lembaga_nama.trim().toLowerCase();
+    const targetKecId = syncedUser.kecamatan_id
+      ? String(syncedUser.kecamatan_id)
+      : '';
     school = allLembaga.find(
-      (item) => (item.nama ?? '').trim().toLowerCase() === targetName
+      (item) =>
+        (item.nama ?? '').trim().toLowerCase() === targetName &&
+        (!targetKecId || String(item.kecamatan_id) === targetKecId)
     );
   }
 
@@ -133,26 +138,15 @@ function SiswaContent() {
         : user.lembaga_id
           ? String(user.lembaga_id)
           : '';
-      const ownSchoolName = (
-        resolvedSchool?.nama ??
-        user.lembaga_nama ??
-        user.nama ??
-        ''
-      )
-        .trim()
-        .toLowerCase();
 
       setCurrentUser(user);
       setLembagaList(resolvedSchool ? [resolvedSchool] : []);
       setUploadTargetLembagaId(ownLembagaId);
 
       setSiswaList(
-        AppDataStore.getSiswaList().filter(
-          (s) =>
-            (ownLembagaId && String(s.lembaga_id) === ownLembagaId) ||
-            (ownSchoolName &&
-              (s.lembaga_nama ?? '').trim().toLowerCase() === ownSchoolName)
-        )
+        ownLembagaId
+          ? allSiswa.filter((s) => String(s.lembaga_id) === ownLembagaId)
+          : []
       );
       setSelectedKecamatan('all');
       setSelectedLembaga(ownLembagaId || 'none');
@@ -236,38 +230,25 @@ function SiswaContent() {
   const ownSchool = role === 'operator_sekolah' ? lembagaList[0] : undefined;
   const effectiveOperatorLembagaId =
     ownSchool?.id || currentUser.lembaga_id || '';
-  const effectiveOperatorSchoolName = (
-    ownSchool?.nama ??
-    currentUser.lembaga_nama ??
-    currentUser.nama ??
-    ''
-  )
-    .trim()
-    .toLowerCase();
 
   const filteredSiswa = siswaList.filter((s) => {
     if (role === 'operator_sekolah') {
-      const matchId =
-        effectiveOperatorLembagaId &&
-        String(s.lembaga_id) === String(effectiveOperatorLembagaId);
-      const matchName =
-        effectiveOperatorSchoolName &&
-        (s.lembaga_nama ?? '').trim().toLowerCase() ===
-        effectiveOperatorSchoolName;
-      if (!matchId && !matchName) return false;
+      if (
+        !effectiveOperatorLembagaId ||
+        String(s.lembaga_id) !== String(effectiveOperatorLembagaId)
+      ) {
+        return false;
+      }
     }
 
     if (role === 'admin_kecamatan') {
       const ownKecId = currentUser.kecamatan_id
         ? String(currentUser.kecamatan_id)
         : '';
-      const ownKecName = (currentUser.kecamatan_nama ?? '')
-        .trim()
-        .toLowerCase();
+      const allowedLembagaIds = new Set(lembagaList.map((l) => String(l.id)));
       const matchKec =
         (ownKecId && String(s.kecamatan_id) === ownKecId) ||
-        (ownKecName &&
-          (s.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName);
+        allowedLembagaIds.has(String(s.lembaga_id));
       if (!matchKec) return false;
     }
 
@@ -463,9 +444,8 @@ function SiswaContent() {
   const handleOpenEdit = (s: Siswa) => {
     if (
       role === 'operator_sekolah' &&
-      String(s.lembaga_id) !== String(effectiveOperatorLembagaId) &&
-      (s.lembaga_nama ?? '').trim().toLowerCase() !==
-      effectiveOperatorSchoolName
+      (!effectiveOperatorLembagaId ||
+        String(s.lembaga_id) !== String(effectiveOperatorLembagaId))
     ) {
       return;
     }
@@ -549,10 +529,8 @@ function SiswaContent() {
     if (
       role === 'operator_sekolah' &&
       (!targetSiswa ||
-        (String(targetSiswa.lembaga_id) !==
-          String(effectiveOperatorLembagaId) &&
-          (targetSiswa.lembaga_nama ?? '').trim().toLowerCase() !==
-          effectiveOperatorSchoolName))
+        !effectiveOperatorLembagaId ||
+        String(targetSiswa.lembaga_id) !== String(effectiveOperatorLembagaId))
     ) {
       setDeleteConfirmId(null);
       return;

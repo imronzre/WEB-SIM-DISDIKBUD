@@ -31,10 +31,15 @@ async function resolveOperatorSchool(
       (item) => String(item.id) === String(syncedUser.lembaga_id)
     );
   }
-  if (!school && syncedUser.lembaga_nama) {
+  if (!school && !syncedUser.lembaga_id && syncedUser.lembaga_nama) {
     const targetName = syncedUser.lembaga_nama.trim().toLowerCase();
+    const targetKecId = syncedUser.kecamatan_id
+      ? String(syncedUser.kecamatan_id)
+      : '';
     school = allLembaga.find(
-      (item) => (item.nama ?? '').trim().toLowerCase() === targetName
+      (item) =>
+        (item.nama ?? '').trim().toLowerCase() === targetName &&
+        (!targetKecId || String(item.kecamatan_id) === targetKecId)
     );
   }
 
@@ -70,13 +75,6 @@ export default function LaporanPage() {
         : user.lembaga_id
           ? String(user.lembaga_id)
           : '';
-      const ownSchoolName = (
-        resolvedSchool?.nama ??
-        user.lembaga_nama ??
-        ''
-      )
-        .trim()
-        .toLowerCase();
 
       setCurrentUser(user);
 
@@ -98,12 +96,9 @@ export default function LaporanPage() {
           : []
       );
       setSiswaList(
-        allSiswa.filter(
-          (s) =>
-            (ownLembagaId && String(s.lembaga_id) === ownLembagaId) ||
-            (ownSchoolName &&
-              (s.lembaga_nama ?? '').trim().toLowerCase() === ownSchoolName)
-        )
+        ownLembagaId
+          ? allSiswa.filter((s) => String(s.lembaga_id) === ownLembagaId)
+          : []
       );
       setFilterKecamatan(ownKecId || 'none');
       setFilterLembaga(ownLembagaId || 'none');
@@ -165,69 +160,103 @@ export default function LaporanPage() {
   const ownSchool = role === 'operator_sekolah' ? lembagaList[0] : undefined;
   const effectiveOperatorLembagaId =
     ownSchool?.id || currentUser.lembaga_id || '';
-  const effectiveOperatorSchoolName = (
-    ownSchool?.nama ??
-    currentUser.lembaga_nama ??
-    ''
-  )
-    .trim()
-    .toLowerCase();
 
-  // Filtered Siswa (dengan pengaman mutlak per role)
-  const filteredSiswa = siswaList.filter((s) => {
-    if (role === 'operator_sekolah') {
-      const matchId =
-        effectiveOperatorLembagaId &&
-        String(s.lembaga_id) === String(effectiveOperatorLembagaId);
-      const matchName =
-        effectiveOperatorSchoolName &&
-        (s.lembaga_nama ?? '').trim().toLowerCase() ===
-        effectiveOperatorSchoolName;
-      if (!matchId && !matchName) return false;
-    }
+  // Filtered Siswa (dengan pengaman mutlak per lembaga_id & role)
+  const filteredSiswa = siswaList
+    .filter((s) => {
+      if (role === 'operator_sekolah') {
+        if (
+          !effectiveOperatorLembagaId ||
+          String(s.lembaga_id) !== String(effectiveOperatorLembagaId)
+        ) {
+          return false;
+        }
+      }
 
-    if (role === 'admin_kecamatan') {
-      const ownKecId = currentUser.kecamatan_id
-        ? String(currentUser.kecamatan_id)
-        : '';
-      const ownKecName = (currentUser.kecamatan_nama ?? '')
-        .trim()
-        .toLowerCase();
-      const matchKec =
-        (ownKecId && String(s.kecamatan_id) === ownKecId) ||
-        (ownKecName &&
-          (s.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName);
-      if (!matchKec) return false;
-    }
+      if (role === 'admin_kecamatan') {
+        const ownKecId = currentUser.kecamatan_id
+          ? String(currentUser.kecamatan_id)
+          : '';
+        const allowedLembagaIds = new Set(lembagaList.map((l) => String(l.id)));
+        const matchKec =
+          (ownKecId && String(s.kecamatan_id) === ownKecId) ||
+          allowedLembagaIds.has(String(s.lembaga_id));
+        if (!matchKec) return false;
+      }
 
-    if (
-      role === 'admin_dinas' &&
-      filterKecamatan !== 'all' &&
-      String(s.kecamatan_id) !== String(filterKecamatan)
-    ) {
-      return false;
-    }
+      if (
+        role === 'admin_dinas' &&
+        filterKecamatan !== 'all' &&
+        String(s.kecamatan_id) !== String(filterKecamatan)
+      ) {
+        return false;
+      }
 
-    if (
-      role !== 'operator_sekolah' &&
-      filterLembaga !== 'all' &&
-      String(s.lembaga_id) !== String(filterLembaga)
-    ) {
-      return false;
-    }
+      if (
+        role !== 'operator_sekolah' &&
+        filterLembaga !== 'all' &&
+        String(s.lembaga_id) !== String(filterLembaga)
+      ) {
+        return false;
+      }
 
-    if (filterJenjang !== 'all') {
-      const sj = String(s.jenjang || '').trim().toUpperCase();
-      const targetJ = String(filterJenjang).trim().toUpperCase();
-      const matchJenjang =
-        sj === targetJ ||
-        (targetJ === 'KB' && sj === 'PAUD') ||
-        (targetJ === 'SPS' && sj === 'POSYANDU');
-      if (!matchJenjang) return false;
-    }
+      if (filterJenjang !== 'all') {
+        const sj = String(s.jenjang || '').trim().toUpperCase();
+        const targetJ = String(filterJenjang).trim().toUpperCase();
+        const matchJenjang =
+          sj === targetJ ||
+          (targetJ === 'KB' && sj === 'PAUD') ||
+          (targetJ === 'SPS' && sj === 'POSYANDU');
+        if (!matchJenjang) return false;
+      }
 
-    return true;
-  });
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        (a.lembaga_nama || '').localeCompare(b.lembaga_nama || '', 'id') ||
+        (a.nama || '').localeCompare(b.nama || '', 'id')
+    );
+
+  // Rekap terpisah per lembaga_id untuk Admin Kecamatan & Admin Dinas
+  const recapPerLembaga =
+    role === 'operator_sekolah'
+      ? []
+      : lembagaList
+          .filter((l) => {
+            if (
+              role === 'admin_dinas' &&
+              filterKecamatan !== 'all' &&
+              String(l.kecamatan_id) !== String(filterKecamatan)
+            ) {
+              return false;
+            }
+            if (
+              filterLembaga !== 'all' &&
+              String(l.id) !== String(filterLembaga)
+            ) {
+              return false;
+            }
+            if (filterJenjang !== 'all') {
+              const lj = String(l.jenjang || '').trim().toUpperCase();
+              const targetJ = String(filterJenjang).trim().toUpperCase();
+              const matchJ =
+                lj === targetJ ||
+                (targetJ === 'KB' && lj === 'PAUD') ||
+                (targetJ === 'SPS' && lj === 'POSYANDU');
+              if (!matchJ) return false;
+            }
+            return true;
+          })
+          .map((l) => ({
+            id: l.id,
+            nama: l.nama,
+            jenjang: l.jenjang,
+            kecamatan_nama: l.kecamatan_nama || '-',
+            jumlahSiswa: filteredSiswa.filter(
+              (s) => String(s.lembaga_id) === String(l.id)
+            ).length,
+          }));
 
   const selectedKecObj = kecamatanList.find(
     (k) => String(k.id) === String(filterKecamatan)
@@ -456,6 +485,41 @@ export default function LaporanPage() {
             </div>
           </div>
         </div>
+
+        {/* Ringkasan Rekapitulasi Terpisah Per Lembaga (Khusus Admin Kecamatan & Admin Dinas) */}
+        {role !== 'operator_sekolah' && recapPerLembaga.length > 0 && (
+          <div className="mb-6">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+              Rekapitulasi Jumlah Siswa Per Lembaga ({recapPerLembaga.length} Lembaga)
+            </h3>
+            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-300">
+                    <th className="py-2 px-2 text-center w-10">No</th>
+                    <th className="py-2 px-3">Nama Lembaga</th>
+                    <th className="py-2 px-3">Jenjang</th>
+                    <th className="py-2 px-3">Kecamatan</th>
+                    <th className="py-2 px-3 text-center">Jumlah Siswa</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {recapPerLembaga.map((lem, idx) => (
+                    <tr key={lem.id} className="hover:bg-slate-50">
+                      <td className="py-1.5 px-2 text-center text-slate-500">{idx + 1}</td>
+                      <td className="py-1.5 px-3 font-semibold text-slate-900">{lem.nama}</td>
+                      <td className="py-1.5 px-3">{lem.jenjang}</td>
+                      <td className="py-1.5 px-3">{lem.kecamatan_nama}</td>
+                      <td className="py-1.5 px-3 text-center font-bold text-blue-700">
+                        {lem.jumlahSiswa}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         {/* Tabel Data Tabular */}
         <div className="overflow-x-auto">

@@ -56,6 +56,23 @@ export async function GET(req: NextRequest) {
   }
 }
 
+async function syncLembagaTotalSiswa(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  lembagaId: string | null | undefined
+) {
+  if (!lembagaId) return;
+  const { count } = await supabase
+    .from('siswa')
+    .select('id', { count: 'exact', head: true })
+    .eq('lembaga_id', lembagaId);
+  if (typeof count === 'number') {
+    await supabase
+      .from('lembaga')
+      .update({ total_siswa: count, updated_at: new Date().toISOString() })
+      .eq('id', lembagaId);
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -80,6 +97,7 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      await syncLembagaTotalSiswa(supabase, body.lembaga_id);
       return NextResponse.json({ data });
     } else {
       // Insert
@@ -98,6 +116,7 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      await syncLembagaTotalSiswa(supabase, body.lembaga_id);
       return NextResponse.json({ data });
     }
   } catch (err: any) {
@@ -112,8 +131,15 @@ export async function DELETE(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'ID siswa diperlukan' }, { status: 400 });
 
     const supabase = await createServerSupabaseClient();
+    const { data: existing } = await supabase
+      .from('siswa')
+      .select('lembaga_id')
+      .eq('id', id)
+      .maybeSingle();
+
     const { error } = await supabase.from('siswa').delete().eq('id', id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await syncLembagaTotalSiswa(supabase, existing?.lembaga_id);
 
     return NextResponse.json({ success: true });
   } catch (err: any) {
