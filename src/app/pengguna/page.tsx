@@ -21,7 +21,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
-import { UserProfile, Kecamatan, Lembaga, normalizeRole } from '@/lib/types';
+import { UserProfile, Kecamatan, Lembaga, Jenjang, normalizeRole } from '@/lib/types';
 import { formatDateIndo } from '@/lib/utils';
 
 const DEFAULT_PASSWORD = '123456';
@@ -205,7 +205,9 @@ export default function PenggunaPage() {
   const [formEmail, setFormEmail] = useState('');
   const [formRole, setFormRole] = useState<CreatableRole>('operator_sekolah');
   const [formKecamatanId, setFormKecamatanId] = useState('');
+  const [formLembagaId, setFormLembagaId] = useState('');
   const [formLembagaNama, setFormLembagaNama] = useState('');
+  const [formLembagaJenjang, setFormLembagaJenjang] = useState<Jenjang>('TK');
   const [formPassword, setFormPassword] = useState(DEFAULT_PASSWORD);
   const [showFormPassword, setShowFormPassword] = useState(false);
   const [formError, setFormError] = useState('');
@@ -389,18 +391,73 @@ export default function PenggunaPage() {
     setTimeout(() => setAlertSuccess(''), 4000);
   };
 
-  const handleOpenAddModal = () => {
+  const operatorLembagaIds = new Set(
+    usersList
+      .filter((u) => normalizeRole(u.role) === 'operator_sekolah' && u.lembaga_id)
+      .map((u) => String(u.lembaga_id))
+  );
+
+  const sortedLembagaOptions = [...lembagaList].sort((a, b) => {
+    const aLinked = operatorLembagaIds.has(String(a.id)) ? 1 : 0;
+    const bLinked = operatorLembagaIds.has(String(b.id)) ? 1 : 0;
+    if (aLinked !== bLinked) return aLinked - bLinked;
+    return (a.nama || '').localeCompare(b.nama || '', 'id');
+  });
+
+  const handleOpenAddModal = async () => {
     setFormError('');
     setFormNama('');
     setFormEmail('');
     setFormRole('operator_sekolah');
-    setFormLembagaNama('');
+    setFormLembagaJenjang('TK');
     setFormPassword(DEFAULT_PASSWORD);
     setShowFormPassword(false);
-    if (kecamatanList.length > 0) {
-      setFormKecamatanId(kecamatanList[0].id);
-    }
     setIsAddModalOpen(true);
+
+    await AppDataStore.syncFromSupabase(true);
+    const freshKec = AppDataStore.getKecamatan();
+    const freshLem = AppDataStore.getLembagaList();
+    setKecamatanList(freshKec);
+    setLembagaList(freshLem);
+
+    const firstUnlinked = freshLem.find(
+      (l) => !operatorLembagaIds.has(String(l.id))
+    );
+    const defaultLem = firstUnlinked || freshLem[0];
+    if (defaultLem) {
+      setFormLembagaId(String(defaultLem.id));
+      setFormLembagaNama(defaultLem.nama);
+      setFormLembagaJenjang(defaultLem.jenjang || 'TK');
+      setFormKecamatanId(
+        defaultLem.kecamatan_id
+          ? String(defaultLem.kecamatan_id)
+          : freshKec[0]?.id
+            ? String(freshKec[0].id)
+            : ''
+      );
+    } else {
+      setFormLembagaId('__manual__');
+      setFormLembagaNama('');
+      if (freshKec.length > 0) {
+        setFormKecamatanId(String(freshKec[0].id));
+      }
+    }
+  };
+
+  const handleSelectLembagaOption = (val: string) => {
+    setFormLembagaId(val);
+    if (val === '__manual__') {
+      setFormLembagaNama('');
+      return;
+    }
+    const chosen = lembagaList.find((l) => String(l.id) === String(val));
+    if (chosen) {
+      setFormLembagaNama(chosen.nama);
+      setFormLembagaJenjang(chosen.jenjang || 'TK');
+      if (chosen.kecamatan_id) {
+        setFormKecamatanId(String(chosen.kecamatan_id));
+      }
+    }
   };
 
   const handleCreateUser = async (e: React.FormEvent) => {
@@ -409,7 +466,14 @@ export default function PenggunaPage() {
 
     const cleanNama = formNama.trim();
     const cleanEmail = formEmail.trim().toLowerCase();
-    const cleanLembagaNama = formLembagaNama.trim();
+    const isManualLembaga = formLembagaId === '__manual__' || !formLembagaId;
+    const selectedExistingLembaga =
+      formRole === 'operator_sekolah' && !isManualLembaga
+        ? lembagaList.find((l) => String(l.id) === String(formLembagaId))
+        : undefined;
+    const cleanLembagaNama = selectedExistingLembaga
+      ? selectedExistingLembaga.nama.trim()
+      : formLembagaNama.trim();
     const cleanPassword = formPassword.trim() || DEFAULT_PASSWORD;
 
     if (!cleanNama || !cleanEmail) {
@@ -417,13 +481,18 @@ export default function PenggunaPage() {
       return;
     }
 
-    if (!formKecamatanId) {
+    const effectiveKecId =
+      selectedExistingLembaga?.kecamatan_id
+        ? String(selectedExistingLembaga.kecamatan_id)
+        : formKecamatanId;
+
+    if (!effectiveKecId) {
       setFormError('Kecamatan wajib dipilih.');
       return;
     }
 
     if (formRole === 'operator_sekolah' && !cleanLembagaNama) {
-      setFormError('Lembaga terikat wajib diisi.');
+      setFormError('Lembaga terikat wajib dipilih atau diisi.');
       return;
     }
 
@@ -437,15 +506,17 @@ export default function PenggunaPage() {
       return;
     }
 
-    const kecObj = kecamatanList.find((k) => String(k.id) === String(formKecamatanId));
-    const matchedLembaga = lembagaList.find(
-      (l) =>
-        l.nama.trim().toLowerCase() === cleanLembagaNama.toLowerCase() &&
-        (!formKecamatanId || String(l.kecamatan_id || '') === String(formKecamatanId))
-    );
+    const kecObj = kecamatanList.find((k) => String(k.id) === String(effectiveKecId));
+    const matchedLembaga =
+      selectedExistingLembaga ||
+      lembagaList.find(
+        (l) =>
+          l.nama.trim().toLowerCase() === cleanLembagaNama.toLowerCase() &&
+          (!effectiveKecId || String(l.kecamatan_id || '') === String(effectiveKecId))
+      );
 
     const resolvedKecamatanId =
-      formKecamatanId || matchedLembaga?.kecamatan_id || null;
+      effectiveKecId || matchedLembaga?.kecamatan_id || null;
     const resolvedKecamatanNama =
       kecObj?.nama || matchedLembaga?.kecamatan_nama || null;
     const resolvedLembagaNama =
@@ -460,6 +531,7 @@ export default function PenggunaPage() {
         } else {
           const createdLembaga = await AppDataStore.addLembaga({
             nama: cleanLembagaNama,
+            jenjang: formLembagaJenjang,
             kecamatan_id: resolvedKecamatanId,
             kecamatan_nama: resolvedKecamatanNama,
           });
@@ -480,6 +552,7 @@ export default function PenggunaPage() {
           kecamatan_nama: resolvedKecamatanNama,
           lembaga_id: resolvedLembagaId,
           lembaga_nama: resolvedLembagaNama,
+          jenjang: matchedLembaga?.jenjang || formLembagaJenjang,
         }),
       });
 
@@ -513,21 +586,21 @@ export default function PenggunaPage() {
 
       await AppDataStore.addActivityLog(
         'BUAT_AKUN',
-        `Membuat akun ${newUser.nama} (${newUser.email}) peran ${newUser.role}${resolvedKecamatanNama ? ` Kec. ${resolvedKecamatanNama}` : ''}`,
+        `Membuat akun ${newUser.nama} (${newUser.email}) peran ${newUser.role}${resolvedLembagaNama ? ` • ${resolvedLembagaNama}` : ''}${resolvedKecamatanNama ? ` Kec. ${resolvedKecamatanNama}` : ''}`,
         currentUser
       );
 
       await AppDataStore.syncFromSupabase(true);
-      setLembagaList(AppDataStore.getLembagaList());
-      setKecamatanList(AppDataStore.getKecamatan());
+      await loadData();
 
       setFormNama('');
       setFormEmail('');
+      setFormLembagaId('');
       setFormLembagaNama('');
       setFormPassword(DEFAULT_PASSWORD);
       setIsAddModalOpen(false);
       showToast(
-        `Akun ${newUser.nama} berhasil dibuat${resolvedKecamatanNama ? ` (Kec. ${resolvedKecamatanNama})` : ''}.`
+        `Akun ${newUser.nama} berhasil dibuat${resolvedLembagaNama ? ` untuk ${resolvedLembagaNama}` : ''}${resolvedKecamatanNama ? ` (Kec. ${resolvedKecamatanNama})` : ''}.`
       );
     } catch (err: unknown) {
       const msg =
@@ -578,6 +651,9 @@ export default function PenggunaPage() {
         currentUser
       );
 
+      await AppDataStore.syncFromSupabase(true);
+      await loadData();
+
       const targetName = resetTargetUser.nama;
       setResetTargetUser(null);
       showToast(`Kata sandi ${targetName} telah direset ke ${DEFAULT_PASSWORD}.`);
@@ -625,6 +701,9 @@ export default function PenggunaPage() {
         `Menghapus akun ${deleteTargetUser.nama} (${deleteTargetUser.email})`,
         currentUser
       );
+
+      await AppDataStore.syncFromSupabase(true);
+      await loadData();
 
       const targetName = deleteTargetUser.nama;
       setDeleteTargetUser(null);
@@ -917,7 +996,16 @@ export default function PenggunaPage() {
             </label>
             <select
               value={formRole}
-              onChange={(e) => setFormRole(e.target.value as CreatableRole)}
+              onChange={(e) => {
+                const nextRole = e.target.value as CreatableRole;
+                setFormRole(nextRole);
+                if (nextRole === 'operator_sekolah' && formLembagaId && formLembagaId !== '__manual__') {
+                  const chosen = lembagaList.find((l) => String(l.id) === String(formLembagaId));
+                  if (chosen?.kecamatan_id) {
+                    setFormKecamatanId(String(chosen.kecamatan_id));
+                  }
+                }
+              }}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
             >
               <option value="operator_sekolah">Operator Sekolah</option>
@@ -925,36 +1013,121 @@ export default function PenggunaPage() {
             </select>
           </div>
 
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">
-              Kecamatan *
-            </label>
-            <select
-              value={formKecamatanId}
-              onChange={(e) => setFormKecamatanId(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
-            >
-              {kecamatanList.map((k) => (
-                <option key={k.id} value={k.id}>
-                  Kec. {k.nama}
-                </option>
-              ))}
-            </select>
-          </div>
+          {formRole === 'operator_sekolah' ? (
+            <>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Pilih Lembaga Terdaftar (TK / PAUD / Posyandu) *
+                </label>
+                <select
+                  value={formLembagaId}
+                  onChange={(e) => handleSelectLembagaOption(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                >
+                  {sortedLembagaOptions.map((l) => {
+                    const hasAccount = operatorLembagaIds.has(String(l.id));
+                    return (
+                      <option key={l.id} value={l.id}>
+                        {l.nama} ({l.jenjang} • Kec. {l.kecamatan_nama || '-'}) —{' '}
+                        {hasAccount ? 'Sudah Ada Akun' : 'Belum Ada Akun'}
+                      </option>
+                    );
+                  })}
+                  <option value="__manual__">
+                    + Tambah / Ketik Lembaga Baru Secara Manual...
+                  </option>
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Lembaga yang belum memiliki akun operator ditampilkan paling atas.
+                </p>
+              </div>
 
-          {formRole === 'operator_sekolah' && (
+              {formLembagaId === '__manual__' ? (
+                <div className="space-y-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Nama Lembaga Baru *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formLembagaNama}
+                      onChange={(e) => setFormLembagaNama(e.target.value)}
+                      placeholder="Contoh: PAUD Permata Hati / Posyandu Melati"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Jenjang *
+                      </label>
+                      <select
+                        value={formLembagaJenjang}
+                        onChange={(e) => setFormLembagaJenjang(e.target.value as Jenjang)}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                      >
+                        <option value="TK">TK</option>
+                        <option value="PAUD">PAUD</option>
+                        <option value="Posyandu">Posyandu</option>
+                        <option value="KB">KB</option>
+                        <option value="SPS">SPS</option>
+                        <option value="TPA">TPA</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Kecamatan *
+                      </label>
+                      <select
+                        value={formKecamatanId}
+                        onChange={(e) => setFormKecamatanId(e.target.value)}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                      >
+                        {kecamatanList.map((k) => (
+                          <option key={k.id} value={k.id}>
+                            Kec. {k.nama}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Kecamatan (Otomatis Mengikuti Lembaga) *
+                  </label>
+                  <select
+                    value={formKecamatanId}
+                    disabled
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-slate-100 text-slate-700 outline-none cursor-not-allowed"
+                  >
+                    {kecamatanList.map((k) => (
+                      <option key={k.id} value={k.id}>
+                        Kec. {k.nama}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          ) : (
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Lembaga Terikat *
+                Kecamatan *
               </label>
-              <input
-                type="text"
-                required
-                value={formLembagaNama}
-                onChange={(e) => setFormLembagaNama(e.target.value)}
-                placeholder="Ketik nama lembaga secara manual (contoh: TK Negeri Pembina Boyolali)"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
-              />
+              <select
+                value={formKecamatanId}
+                onChange={(e) => setFormKecamatanId(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+              >
+                {kecamatanList.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    Kec. {k.nama}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 

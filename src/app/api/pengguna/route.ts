@@ -161,6 +161,7 @@ export async function POST(req: NextRequest) {
             kecamatan_nama,
             lembaga_id,
             lembaga_nama,
+            jenjang,
         } = body;
         const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
         const cleanNama = typeof nama === 'string' ? nama.trim() : '';
@@ -213,32 +214,61 @@ export async function POST(req: NextRequest) {
         }
 
         let resolvedLemUuid = role === 'operator_sekolah' ? toValidUuid(lembaga_id) : null;
-        const resolvedLemNama =
+        let resolvedLemNama =
             role === 'operator_sekolah' && typeof lembaga_nama === 'string' && lembaga_nama.trim()
                 ? lembaga_nama.trim()
                 : null;
 
+        if (role === 'operator_sekolah' && resolvedLemUuid) {
+            const { data: dbLem } = await supabaseAdmin
+                .from('lembaga')
+                .select('id, nama, kecamatan_id, kecamatan:kecamatan_id (nama)')
+                .eq('id', resolvedLemUuid)
+                .maybeSingle();
+
+            if (dbLem?.id) {
+                resolvedLemUuid = String(dbLem.id);
+                resolvedLemNama = String(dbLem.nama || resolvedLemNama || '');
+                if (dbLem.kecamatan_id && toValidUuid(dbLem.kecamatan_id)) {
+                    resolvedKecUuid = String(dbLem.kecamatan_id);
+                }
+                const kecRel = dbLem.kecamatan as { nama?: string } | { nama?: string }[] | null;
+                const kecRelNama = Array.isArray(kecRel) ? kecRel[0]?.nama : kecRel?.nama;
+                if (kecRelNama) {
+                    resolvedKecNama = String(kecRelNama);
+                }
+            }
+        }
+
         if (role === 'operator_sekolah' && !resolvedLemUuid && resolvedLemNama && resolvedKecUuid) {
             const { data: existingLem } = await supabaseAdmin
                 .from('lembaga')
-                .select('id')
+                .select('id, nama')
                 .eq('kecamatan_id', resolvedKecUuid)
                 .ilike('nama', resolvedLemNama)
                 .limit(1);
 
             if (Array.isArray(existingLem) && existingLem.length > 0 && existingLem[0]?.id) {
                 resolvedLemUuid = String(existingLem[0].id);
+                resolvedLemNama = String(existingLem[0].nama || resolvedLemNama);
             } else {
                 const upper = resolvedLemNama.toUpperCase();
+                const explicitJenjang =
+                    typeof jenjang === 'string' &&
+                    ['TK', 'PAUD', 'Posyandu', 'KB', 'SPS', 'TPA'].includes(jenjang)
+                        ? jenjang
+                        : null;
                 const inferredJenjang =
-                    upper.includes('KB ') || upper.startsWith('KB') || upper.includes('PAUD')
-                        ? 'KB'
-                        : upper.includes('SPS') || upper.includes('POSYANDU')
-                            ? 'SPS'
-                            : upper.includes('TPA')
-                                ? 'TPA'
-                                : 'TK';
-                const { data: createdLem } = await supabaseAdmin
+                    explicitJenjang ||
+                    (upper.includes('POSYANDU') || upper.includes('SPS')
+                        ? 'Posyandu'
+                        : upper.includes('PAUD') ||
+                            upper.includes('KB ') ||
+                            upper.startsWith('KB') ||
+                            upper.includes('KELOMPOK BERMAIN')
+                          ? 'PAUD'
+                          : 'TK');
+                let { data: createdLem, error: createLemErr } = await supabaseAdmin
                     .from('lembaga')
                     .insert({
                         nama: resolvedLemNama,
@@ -251,6 +281,30 @@ export async function POST(req: NextRequest) {
                     })
                     .select('id')
                     .single();
+
+                if (createLemErr && !createdLem) {
+                    const fallbackJenjang =
+                        inferredJenjang === 'KB'
+                            ? 'PAUD'
+                            : inferredJenjang === 'SPS'
+                              ? 'Posyandu'
+                              : 'TK';
+                    const retry = await supabaseAdmin
+                        .from('lembaga')
+                        .insert({
+                            nama: resolvedLemNama,
+                            jenjang: fallbackJenjang,
+                            kecamatan_id: resolvedKecUuid,
+                            desa: '-',
+                            alamat: '-',
+                            status: 'Swasta',
+                            aktif: true,
+                        })
+                        .select('id')
+                        .single();
+                    createdLem = retry.data;
+                }
+
                 if (createdLem?.id) {
                     resolvedLemUuid = String(createdLem.id);
                 }
