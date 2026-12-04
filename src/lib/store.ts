@@ -1912,6 +1912,98 @@ export class AppDataStore {
     return newLembaga;
   }
 
+  static async deleteLembaga(id: string, user: UserProfile): Promise<boolean> {
+    if (normalizeRole(user.role) !== 'admin_dinas') {
+      throw new Error('Hanya Admin Dinas yang dapat menghapus lembaga.');
+    }
+
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return false;
+
+    const fallback = isSupabaseConfigured() ? [] : INITIAL_LEMBAGA;
+    const list = loadFromStorage<Lembaga[]>('lembaga', fallback);
+    const targetItem = list.find((l) => String(l.id) === cleanId);
+    let targetNama = targetItem?.nama || cleanId;
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      if (isUuid(cleanId)) {
+        if (!targetItem) {
+          const { data: existingLem } = await supabase
+            .from('lembaga')
+            .select('nama')
+            .eq('id', cleanId)
+            .maybeSingle();
+          if (existingLem?.nama) {
+            targetNama = existingLem.nama;
+          }
+        }
+
+        // Putuskan tautan profiles lalu bersihkan data terkait agar delete lembaga bersih
+        await supabase
+          .from('profiles')
+          .update({ lembaga_id: null, updated_at: new Date().toISOString() })
+          .eq('lembaga_id', cleanId);
+        await supabase.from('siswa').delete().eq('lembaga_id', cleanId);
+        await supabase.from('ptk').delete().eq('lembaga_id', cleanId);
+        await supabase.from('upload_log').delete().eq('lembaga_id', cleanId);
+
+        const { error: delErr } = await supabase
+          .from('lembaga')
+          .delete()
+          .eq('id', cleanId);
+        if (delErr) {
+          throw new Error(`Gagal menghapus lembaga di Supabase: ${delErr.message}`);
+        }
+      }
+
+      saveToStorage(
+        'lembaga',
+        list.filter((l) => String(l.id) !== cleanId)
+      );
+      const cachedSiswa = loadFromStorage<Siswa[]>('siswa', []);
+      saveToStorage(
+        'siswa',
+        cachedSiswa.filter((s) => String(s.lembaga_id) !== cleanId)
+      );
+      const cachedPtk = loadFromStorage<PTK[]>('ptk', []);
+      saveToStorage(
+        'ptk',
+        cachedPtk.filter((p) => String(p.lembaga_id) !== cleanId)
+      );
+
+      await this.addActivityLog(
+        'HAPUS_LEMBAGA',
+        `Menghapus lembaga: ${targetNama}`,
+        user
+      );
+      await this.syncFromSupabase(true);
+      return true;
+    }
+
+    if (!targetItem) return false;
+    saveToStorage(
+      'lembaga',
+      list.filter((l) => String(l.id) !== cleanId)
+    );
+    const cachedSiswa = loadFromStorage<Siswa[]>('siswa', INITIAL_SISWA);
+    saveToStorage(
+      'siswa',
+      cachedSiswa.filter((s) => String(s.lembaga_id) !== cleanId)
+    );
+    const cachedPtk = loadFromStorage<PTK[]>('ptk', INITIAL_PTK);
+    saveToStorage(
+      'ptk',
+      cachedPtk.filter((p) => String(p.lembaga_id) !== cleanId)
+    );
+    await this.addActivityLog(
+      'HAPUS_LEMBAGA',
+      `Menghapus lembaga: ${targetNama}`,
+      user
+    );
+    return true;
+  }
+
   static getSiswaList(filter?: {
     kecamatan_id?: string;
     lembaga_id?: string;

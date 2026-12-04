@@ -29,6 +29,28 @@ function getAnonClient() {
     });
 }
 
+async function listAllAuthUsers(supabaseAdmin: NonNullable<ReturnType<typeof getAdminClient>>) {
+    const allUsers: Array<{
+        id: string;
+        email?: string;
+        user_metadata?: Record<string, unknown>;
+        created_at?: string;
+    }> = [];
+    let page = 1;
+    while (true) {
+        const { data: authData, error } = await supabaseAdmin.auth.admin.listUsers({
+            page,
+            perPage: 1000,
+        });
+        if (error) break;
+        const batch = authData?.users || [];
+        allUsers.push(...batch);
+        if (batch.length < 1000) break;
+        page += 1;
+    }
+    return allUsers;
+}
+
 export async function GET() {
     try {
         const supabaseAdmin = getAdminClient();
@@ -51,7 +73,7 @@ export async function GET() {
         password_status,
         created_at,
         kecamatan:kecamatan_id (nama),
-        lembaga:lembaga_id (nama)
+        lembaga:lembaga_id (nama, kecamatan_id)
       `)
             .order('created_at', { ascending: false });
 
@@ -71,7 +93,7 @@ export async function GET() {
           lembaga_id,
           created_at,
           kecamatan:kecamatan_id (nama),
-          lembaga:lembaga_id (nama)
+          lembaga:lembaga_id (nama, kecamatan_id)
         `)
                 .order('created_at', { ascending: false });
 
@@ -83,54 +105,125 @@ export async function GET() {
             profileRows = (withStatusQuery.data || []) as Record<string, unknown>[];
         }
 
-        const { data: authData } = await supabaseAdmin.auth.admin.listUsers({ perPage: 200 });
+        const [{ data: kecRows }, { data: lemRows }, allAuthUsers] = await Promise.all([
+            supabaseAdmin.from('kecamatan').select('id, nama'),
+            supabaseAdmin.from('lembaga').select('id, nama, kecamatan_id'),
+            listAllAuthUsers(supabaseAdmin),
+        ]);
 
-        const emailById = new Map<string, string>();
-        const metaById = new Map<string, Record<string, unknown>>();
-        const metaStatusById = new Map<string, 'default' | 'changed'>();
+        const kecNamaById = new Map<string, string>(
+            (kecRows || []).map((k) => [String(k.id), String(k.nama || '')])
+        );
+        const lemById = new Map<string, { nama: string; kecamatan_id: string }>(
+            (lemRows || []).map((l) => [
+                String(l.id),
+                { nama: String(l.nama || ''), kecamatan_id: String(l.kecamatan_id || '') },
+            ])
+        );
 
-        for (const u of authData?.users || []) {
-            if (u.id) {
-                if (u.email) emailById.set(u.id, u.email);
+        const profileIds = new Set(profileRows.map((p) => String(p.id || '')));
+        const missingAuthUsers = allAuthUsers.filter((u) => u.id && !profileIds.has(String(u.id)));
+
+        // Auto-sinkronkan jika ada user auth.users yang belum masuk tabel profiles
+        if (missingAuthUsers.length > 0) {
+            for (const u of missingAuthUsers) {
                 const meta = (u.user_metadata || {}) as Record<string, unknown>;
-                metaById.set(u.id, meta);
-                const metaStatus = meta.password_status;
-                if (metaStatus === 'changed' || metaStatus === 'default') {
-                    metaStatusById.set(u.id, metaStatus);
+                const metaLemId = toValidUuid(meta.lembaga_id);
+                const lemObj = metaLemId ? lemById.get(metaLemId) : undefined;
+                const metaKecId =
+                    toValidUuid(meta.kecamatan_id) ||
+                    (lemObj?.kecamatan_id ? toValidUuid(lemObj.kecamatan_id) : null);
+                const syncedRole =
+                    typeof meta.role === 'string' && meta.role.trim()
+                        ? meta.role.trim()
+                        : 'operator_sekolah';
+                const syncedNama =
+                    typeof meta.nama === 'string' && meta.nama.trim()
+                        ? meta.nama.trim()
+                        : u.email || 'Pengguna';
+                const syncedStatus =
+                    meta.password_status === 'changed' || meta.password_status === 'default'
+                        ? meta.password_status
+                        : 'default';
+
+                const insertPayload: Record<string, unknown> = {
+                    id: u.id,
+                    email: u.email || null,
+                    nama: syncedNama,
+                    role: syncedRole,
+                    kecamatan_id: metaKecId,
+                    lembaga_id: syncedRole === 'operator_sekolah' ? metaLemId : null,
+                };
+                if (hasPasswordStatusCol) {
+                    insertPayload.password_status = syncedStatus;
+                }
+
+                const { error: syncErr } = await supabaseAdmin
+                    .from('profiles')
+                    .upsert(insertPayload);
+                if (!syncErr) {
+                    profileRows.unshift({
+                        ...insertPayload,
+                        password_status: syncedStatus,
+                        created_at: u.created_at || new Date().toISOString(),
+                        kecamatan: metaKecId ? { nama: kecNamaById.get(metaKecId) || '' } : null,
+                        lembaga: metaLemId
+                            ? { nama: lemObj?.nama || '', kecamatan_id: lemObj?.kecamatan_id || '' }
+                            : null,
+                    });
                 }
             }
         }
 
+        const authById = new Map<string, (typeof allAuthUsers)[number]>();
+        for (const u of allAuthUsers) {
+            if (u.id) authById.set(String(u.id), u);
+        }
+
         const users = profileRows.map((row) => {
             const id = String(row.id || '');
+            const authUser = authById.get(id);
+            const meta = (authUser?.user_metadata || {}) as Record<string, unknown>;
             const kec = row.kecamatan as { nama?: string } | null;
-            const lem = row.lembaga as { nama?: string } | null;
-            const meta = metaById.get(id) || {};
+            const lem = row.lembaga as { nama?: string; kecamatan_id?: string } | null;
+
+            const resolvedLemId =
+                (row.lembaga_id ? String(row.lembaga_id) : null) ??
+                (typeof meta.lembaga_id === 'string' ? meta.lembaga_id : null);
+            const fallbackLemObj = resolvedLemId ? lemById.get(String(resolvedLemId)) : undefined;
+
+            const resolvedKecId =
+                (row.kecamatan_id ? String(row.kecamatan_id) : null) ??
+                (lem?.kecamatan_id ? String(lem.kecamatan_id) : null) ??
+                (fallbackLemObj?.kecamatan_id || null) ??
+                (typeof meta.kecamatan_id === 'string' ? meta.kecamatan_id : null);
+
             const dbStatus = hasPasswordStatusCol ? row.password_status : null;
+            const metaStatus = meta.password_status;
             const resolvedStatus =
                 dbStatus === 'changed' || dbStatus === 'default'
                     ? dbStatus
-                    : metaStatusById.get(id) || 'default';
+                    : metaStatus === 'changed' || metaStatus === 'default'
+                      ? metaStatus
+                      : 'default';
 
             return {
                 id,
-                email: emailById.get(id) || (typeof row.email === 'string' ? row.email : '') || '',
+                email: authUser?.email || (typeof row.email === 'string' ? row.email : '') || '',
                 nama: row.nama || (typeof meta.nama === 'string' ? meta.nama : ''),
                 role: row.role || (typeof meta.role === 'string' ? meta.role : 'operator_sekolah'),
-                kecamatan_id:
-                    row.kecamatan_id ??
-                    (typeof meta.kecamatan_id === 'string' ? meta.kecamatan_id : null),
+                kecamatan_id: resolvedKecId,
                 kecamatan_nama:
-                    kec?.nama ??
+                    kec?.nama ||
+                    (resolvedKecId ? kecNamaById.get(String(resolvedKecId)) : null) ||
                     (typeof meta.kecamatan_nama === 'string' ? meta.kecamatan_nama : null),
-                lembaga_id:
-                    row.lembaga_id ??
-                    (typeof meta.lembaga_id === 'string' ? meta.lembaga_id : null),
+                lembaga_id: resolvedLemId,
                 lembaga_nama:
-                    lem?.nama ??
+                    lem?.nama ||
+                    fallbackLemObj?.nama ||
                     (typeof meta.lembaga_nama === 'string' ? meta.lembaga_nama : null),
                 password_status: resolvedStatus,
-                created_at: row.created_at ?? new Date().toISOString(),
+                created_at: row.created_at ?? authUser?.created_at ?? new Date().toISOString(),
             };
         });
 
@@ -469,12 +562,8 @@ export async function DELETE(req: NextRequest) {
             typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
 
         if (!targetId && cleanEmail) {
-            const { data: listRes, error: listErr } =
-                await supabaseAdmin.auth.admin.listUsers({ perPage: 200 });
-            if (listErr) {
-                return NextResponse.json({ error: listErr.message }, { status: 400 });
-            }
-            const matched = (listRes?.users || []).find(
+            const allAuthUsers = await listAllAuthUsers(supabaseAdmin);
+            const matched = allAuthUsers.find(
                 (u) => (u.email || '').trim().toLowerCase() === cleanEmail
             );
             if (matched?.id) {
@@ -493,6 +582,10 @@ export async function DELETE(req: NextRequest) {
             }
 
             await supabaseAdmin.from('profiles').delete().eq('id', targetId);
+        }
+
+        if (cleanEmail) {
+            await supabaseAdmin.from('profiles').delete().ilike('email', cleanEmail);
         }
 
         return NextResponse.json({ ok: true, id: targetId || null });

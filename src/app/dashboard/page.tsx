@@ -17,6 +17,7 @@ import {
   Printer,
   Plus,
   Pencil,
+  Trash2,
   UploadCloud,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
@@ -106,12 +107,15 @@ export default function DashboardPage() {
   const [lembagaJenjang, setLembagaJenjang] =
     useState<LembagaJenjangFilter>('all');
 
-  // Modal Tambah / Edit Lembaga langsung di Dashboard
+  // Modal Tambah / Edit / Hapus Lembaga langsung di Dashboard
   const [isLembagaModalOpen, setIsLembagaModalOpen] = useState(false);
   const [isLembagaImportOpen, setIsLembagaImportOpen] = useState(false);
   const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
   const [isImportResultOpen, setIsImportResultOpen] = useState(false);
   const [editingLembaga, setEditingLembaga] = useState<Lembaga | null>(null);
+  const [deleteLembagaTarget, setDeleteLembagaTarget] = useState<Lembaga | null>(null);
+  const [isDeletingLembaga, setIsDeletingLembaga] = useState(false);
+  const [deleteLembagaError, setDeleteLembagaError] = useState('');
   const [isSavingLembaga, setIsSavingLembaga] = useState(false);
   const [formNama, setFormNama] = useState('');
   const [formNpsn, setFormNpsn] = useState('');
@@ -470,6 +474,21 @@ export default function DashboardPage() {
       setFormError(err?.message || 'Gagal menyimpan data lembaga.');
     } finally {
       setIsSavingLembaga(false);
+    }
+  };
+
+  const handleConfirmDeleteLembaga = async () => {
+    if (!deleteLembagaTarget || isDeletingLembaga) return;
+    setDeleteLembagaError('');
+    setIsDeletingLembaga(true);
+    try {
+      await AppDataStore.deleteLembaga(deleteLembagaTarget.id, currentUser);
+      setDeleteLembagaTarget(null);
+      await applyScopedDashboardData();
+    } catch (err: any) {
+      setDeleteLembagaError(err?.message || 'Gagal menghapus data lembaga.');
+    } finally {
+      setIsDeletingLembaga(false);
     }
   };
 
@@ -1196,6 +1215,19 @@ export default function DashboardPage() {
                                   {role === 'operator_sekolah' ? 'Profil Lembaga' : 'Edit'}
                                 </button>
                               )}
+                              {isAdminDinas && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteLembagaError('');
+                                    setDeleteLembagaTarget(lem);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-800 font-semibold text-xs hover:underline no-print"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Hapus
+                                </button>
+                              )}
                               <Link
                                 href={`/siswa?lembaga_id=${lem.id}`}
                                 className="text-blue-700 hover:text-blue-900 font-semibold text-xs hover:underline"
@@ -1491,6 +1523,59 @@ export default function DashboardPage() {
         entityLabel="lembaga"
         result={importResult}
       />
+
+      {/* Modal Konfirmasi Hapus Lembaga (Khusus Admin Dinas) */}
+      <Modal
+        isOpen={Boolean(deleteLembagaTarget)}
+        onClose={() => !isDeletingLembaga && setDeleteLembagaTarget(null)}
+        title="Konfirmasi Hapus Lembaga"
+        description="Tindakan ini permanen dan menghapus seluruh data terkait lembaga di Supabase."
+      >
+        <div className="space-y-4 text-xs">
+          {deleteLembagaError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700">
+              {deleteLembagaError}
+            </div>
+          )}
+
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-900">
+            <p className="font-semibold">
+              Anda yakin ingin menghapus lembaga{' '}
+              <strong className="underline">{deleteLembagaTarget?.nama}</strong>
+              {deleteLembagaTarget?.jenjang ? ` (${deleteLembagaTarget.jenjang})` : ''}
+              {deleteLembagaTarget?.kecamatan_nama
+                ? ` - Kec. ${deleteLembagaTarget.kecamatan_nama}`
+                : ''}
+              ?
+            </p>
+            <p className="mt-1.5 text-[11px] text-rose-800">
+              Peringatan: Seluruh data siswa ({deleteLembagaTarget?.total_siswa ?? 0} siswa),
+              data PTK, dan riwayat unggah milik lembaga ini akan ikut terhapus secara permanen.
+            </p>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isDeletingLembaga}
+              onClick={() => setDeleteLembagaTarget(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              isLoading={isDeletingLembaga}
+              onClick={handleConfirmDeleteLembaga}
+            >
+              Ya, Hapus Lembaga
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </AppLayout>
   );
 }
