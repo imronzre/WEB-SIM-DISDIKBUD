@@ -17,6 +17,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { ImportResultModal } from '@/components/ui/ImportResultModal';
 import { AppDataStore } from '@/lib/store';
 import {
   generateStudentTemplate,
@@ -28,6 +29,8 @@ import {
   UploadLog,
   UserProfile,
   Lembaga,
+  Siswa,
+  BulkImportResult,
   normalizeRole,
 } from '@/lib/types';
 import { formatDateTimeIndo } from '@/lib/utils';
@@ -35,6 +38,7 @@ import { formatDateTimeIndo } from '@/lib/utils';
 export default function UnggahSiswaPage() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [lembagaList, setLembagaList] = useState<Lembaga[]>([]);
+  const [existingSiswaList, setExistingSiswaList] = useState<Siswa[]>([]);
   const [targetLembagaId, setTargetLembagaId] = useState<string>('');
   const [uploadLogs, setUploadLogs] = useState<UploadLog[]>([]);
 
@@ -49,11 +53,7 @@ export default function UnggahSiswaPage() {
   // Confirmation Modals
   const [showReplaceModal, setShowReplaceModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [saveResult, setSaveResult] = useState<{
-    successCount: number;
-    updatedCount: number;
-    insertedCount: number;
-  } | null>(null);
+  const [saveResult, setSaveResult] = useState<BulkImportResult | null>(null);
 
   const loadData = async () => {
     let user = AppDataStore.getCurrentUser();
@@ -65,6 +65,7 @@ export default function UnggahSiswaPage() {
     setCurrentUser(user);
 
     const allLembaga = AppDataStore.getLembagaList();
+    setExistingSiswaList(AppDataStore.getSiswaList());
 
     if (role === 'operator_sekolah') {
       const ownLembaga = user.lembaga_id
@@ -246,6 +247,24 @@ export default function UnggahSiswaPage() {
     targetLembaga?.nama || currentUser.lembaga_nama || 'Lembaga Anda';
   const displayKecName =
     targetLembaga?.kecamatan_nama || currentUser.kecamatan_nama || '-';
+
+  const isRowExistingInDb = (row: ParsedExcelRow) => {
+    if (!row.isValid || uploadMode === 'ganti_semua') return false;
+    const targetIdStr = String(targetLembaga?.id || targetLembagaId || '');
+    const cleanNisn = String(row.nisn || '').trim().toLowerCase();
+    const cleanNama = String(row.nama || '').trim().toLowerCase();
+    const cleanTgl = String(row.tanggal_lahir || '').trim();
+    return existingSiswaList.some(
+      (s) =>
+        String(s.lembaga_id) === targetIdStr &&
+        (cleanNisn
+          ? String(s.nisn || '').trim().toLowerCase() === cleanNisn
+          : String(s.nama || '').trim().toLowerCase() === cleanNama &&
+            String(s.tanggal_lahir || '').trim() === cleanTgl)
+    );
+  };
+  const existingMatchCount = parsedRows.filter((r) => isRowExistingInDb(r)).length;
+  const newEstimatedCount = Math.max(0, validCount - existingMatchCount);
 
   return (
     <AppLayout
@@ -478,17 +497,23 @@ export default function UnggahSiswaPage() {
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white rounded-xl border border-slate-200">
-            <div className="text-xs text-slate-600">
+            <div className="text-xs text-slate-600 space-y-1">
               {invalidCount > 0 ? (
                 <span className="text-rose-700 font-semibold flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4 text-rose-600" />
-                  Ditemukan {invalidCount} baris bermasalah. Anda bisa mengunduh laporan error untuk diperbaiki.
+                  Ditemukan {invalidCount} baris bermasalah. Baris valid ({validCount}) tetap dapat langsung disimpan ke Supabase.
                 </span>
               ) : (
                 <span className="text-emerald-700 font-semibold flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  Seluruh {validCount} baris data dinyatakan valid dan siap disimpan.
+                  Seluruh {validCount} baris data dinyatakan valid dan siap disimpan tanpa memblokir data yang sudah ada.
                 </span>
+              )}
+              {validCount > 0 && (
+                <p className="text-[11px] text-slate-500">
+                  Estimasi: <strong className="text-emerald-700">{newEstimatedCount} data baru</strong> akan ditambahkan, dan{' '}
+                  <strong className="text-blue-700">{existingMatchCount} data sudah ada</strong> di lembaga ini akan otomatis disesuaikan tanpa duplikasi.
+                </p>
               )}
             </div>
 
@@ -531,43 +556,71 @@ export default function UnggahSiswaPage() {
                     <th className="py-2.5 px-3">Tgl Lahir</th>
                     <th className="py-2.5 px-3">Alamat</th>
                     <th className="py-2.5 px-3">Ayah &amp; Ibu</th>
-                    <th className="py-2.5 px-3">Keterangan Error</th>
+                    <th className="py-2.5 px-3">Keterangan / Sinkronisasi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {parsedRows.map((row) => (
-                    <tr
-                      key={row.rowNumber}
-                      className={row.isValid ? 'hover:bg-slate-50' : 'bg-red-50/40 hover:bg-red-50'}
-                    >
-                      <td className="py-2 px-3 text-center font-mono text-slate-500">
-                        {row.rowNumber}
-                      </td>
-                      <td className="py-2 px-3">
-                        {row.isValid ? (
-                          <Badge variant="success">Valid</Badge>
-                        ) : (
-                          <Badge variant="danger">Error</Badge>
-                        )}
-                      </td>
-                      <td className="py-2 px-3 font-mono">
-                        {row.nisn || <span className="text-slate-400 italic">-</span>}
-                      </td>
-                      <td className="py-2 px-3 font-semibold text-slate-900">
-                        {row.nama || <span className="text-red-600 italic">Kosong</span>}
-                      </td>
-                      <td className="py-2 px-3">
-                        {row.tanggal_lahir || <span className="text-red-600 italic">Tidak Valid</span>}
-                      </td>
-                      <td className="py-2 px-3 truncate max-w-xs">{row.alamat}</td>
-                      <td className="py-2 px-3">
-                        {row.nama_ayah} / {row.nama_ibu}
-                      </td>
-                      <td className="py-2 px-3 text-rose-700 font-medium">
-                        {row.errors.join('; ')}
-                      </td>
-                    </tr>
-                  ))}
+                  {parsedRows.map((row) => {
+                    const alreadyExists = isRowExistingInDb(row);
+                    const noteText =
+                      row.errors.length > 0
+                        ? row.errors.join('; ')
+                        : row.warnings.length > 0
+                        ? row.warnings.join('; ')
+                        : alreadyExists
+                        ? 'Sudah ada di sistem — otomatis disesuaikan saat simpan'
+                        : 'Data baru — siap ditambahkan';
+
+                    return (
+                      <tr
+                        key={row.rowNumber}
+                        className={
+                          !row.isValid
+                            ? 'bg-red-50/40 hover:bg-red-50'
+                            : alreadyExists || row.warnings.length > 0
+                            ? 'bg-blue-50/30 hover:bg-blue-50/50'
+                            : 'hover:bg-slate-50'
+                        }
+                      >
+                        <td className="py-2 px-3 text-center font-mono text-slate-500">
+                          {row.rowNumber}
+                        </td>
+                        <td className="py-2 px-3">
+                          {!row.isValid ? (
+                            <Badge variant="danger">Error</Badge>
+                          ) : alreadyExists ? (
+                            <Badge variant="info">Sudah Ada</Badge>
+                          ) : (
+                            <Badge variant="success">Baru / Valid</Badge>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 font-mono">
+                          {row.nisn || <span className="text-slate-400 italic">-</span>}
+                        </td>
+                        <td className="py-2 px-3 font-semibold text-slate-900">
+                          {row.nama || <span className="text-red-600 italic">Kosong</span>}
+                        </td>
+                        <td className="py-2 px-3">
+                          {row.tanggal_lahir || <span className="text-red-600 italic">Tidak Valid</span>}
+                        </td>
+                        <td className="py-2 px-3 truncate max-w-xs">{row.alamat}</td>
+                        <td className="py-2 px-3">
+                          {row.nama_ayah} / {row.nama_ibu}
+                        </td>
+                        <td
+                          className={`py-2 px-3 font-medium ${
+                            row.errors.length > 0
+                              ? 'text-rose-700'
+                              : alreadyExists || row.warnings.length > 0
+                              ? 'text-blue-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {noteText}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </CardContent>
@@ -664,32 +717,14 @@ export default function UnggahSiswaPage() {
         </div>
       </Modal>
 
-      <Modal
+      <ImportResultModal
         isOpen={showSuccessModal}
         onClose={() => setShowSuccessModal(false)}
-        title="Pengunggahan Data Berhasil"
-      >
-        <div className="space-y-4 text-center py-2 text-xs">
-          <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-6 h-6" />
-          </div>
-          <h4 className="text-base font-bold text-slate-900">
-            Data Peserta Didik Berhasil Diperbarui
-          </h4>
-          <p className="text-slate-600 max-w-sm mx-auto">
-            Sebanyak <strong>{saveResult?.successCount}</strong> data siswa berhasil diproses ({saveResult?.insertedCount} siswa baru, {saveResult?.updatedCount} data diperbarui).
-          </p>
-          <div className="pt-2">
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setShowSuccessModal(false)}
-            >
-              Tutup &amp; Selesai
-            </Button>
-          </div>
-        </div>
-      </Modal>
+        title="Hasil Unggah Data Siswa ke Supabase"
+        entityLabel="siswa"
+        result={saveResult}
+        subtitle={`Lembaga: ${displaySchoolName}`}
+      />
     </AppLayout>
   );
 }

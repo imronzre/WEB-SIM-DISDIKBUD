@@ -13,12 +13,15 @@ import {
   Eye,
   Download,
   Printer,
+  UploadCloud,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { LembagaImportModal } from '@/components/lembaga/LembagaImportModal';
+import { ImportResultModal } from '@/components/ui/ImportResultModal';
 import { AppDataStore } from '@/lib/store';
 import {
   Lembaga,
@@ -26,6 +29,7 @@ import {
   UserProfile,
   Jenjang,
   StatusLembaga,
+  BulkImportResult,
   normalizeRole,
 } from '@/lib/types';
 import { formatDateIndo } from '@/lib/utils';
@@ -44,6 +48,9 @@ export default function LembagaPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLembaga, setEditingLembaga] = useState<Lembaga | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
+  const [isImportResultOpen, setIsImportResultOpen] = useState(false);
 
   // Form Fields
   const [formNama, setFormNama] = useState('');
@@ -287,14 +294,24 @@ export default function LembagaPage() {
             Cetak / PDF
           </Button>
           {canAdd && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleOpenAdd}
-              leftIcon={<Plus className="w-4 h-4" />}
-            >
-              Tambah Lembaga Baru
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsImportModalOpen(true)}
+                leftIcon={<UploadCloud className="w-4 h-4" />}
+              >
+                Unggah Excel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleOpenAdd}
+                leftIcon={<Plus className="w-4 h-4" />}
+              >
+                Tambah Lembaga Baru
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -609,6 +626,26 @@ export default function LembagaPage() {
           </div>
         </form>
       </Modal>
+
+      <LembagaImportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        existingLembagaList={lembagaList}
+        currentUser={currentUser}
+        onImported={async (res) => {
+          await loadData();
+          setImportResult(res);
+          setIsImportResultOpen(true);
+        }}
+      />
+
+      <ImportResultModal
+        isOpen={isImportResultOpen}
+        onClose={() => setIsImportResultOpen(false)}
+        title="Hasil Impor Data Lembaga"
+        entityLabel="lembaga"
+        result={importResult}
+      />
     </AppLayout>
   );
 }

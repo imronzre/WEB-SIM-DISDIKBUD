@@ -9,6 +9,9 @@ import {
   ActivityLog,
   UserProfile,
   ParsedExcelRow,
+  ParsedLembagaExcelRow,
+  ParsedKecamatanExcelRow,
+  BulkImportResult,
   normalizeRole,
 } from './types';
 import type { ParsedPTKExcelRow } from './excel';
@@ -2424,11 +2427,17 @@ export class AppDataStore {
     mode: 'perbarui' | 'ganti_semua',
     fileName: string,
     user: UserProfile
-  ): Promise<{ successCount: number; updatedCount: number; insertedCount: number }> {
+  ): Promise<BulkImportResult> {
     const lem = await this.resolveTargetLembaga(lembagaId, user);
     const nowIso = new Date().toISOString();
     let insertedCount = 0;
     let updatedCount = 0;
+    let skippedExistingCount = 0;
+    const existingDetails: string[] = [];
+    const seenBatchKeys = new Set<string>();
+
+    const getPtkKey = (nuptk: string, nama: string) =>
+      nuptk ? `nuptk::${nuptk.toLowerCase()}` : `nama::${nama.toLowerCase()}`;
 
     if (isSupabaseConfigured()) {
       const supabase = createClient();
@@ -2463,11 +2472,22 @@ export class AppDataStore {
       for (const row of validRows) {
         const cleanNuptk = row.nuptk ? String(row.nuptk).trim() : '';
         const cleanNama = String(row.nama || '').trim();
+        const batchKey = getPtkKey(cleanNuptk, cleanNama);
+
+        if (seenBatchKeys.has(batchKey)) {
+          skippedExistingCount++;
+          existingDetails.push(
+            `Baris ${row.rowNumber} (${cleanNama}${cleanNuptk ? `, NUPTK: ${cleanNuptk}` : ''}) — Duplikat dalam file yang sama, otomatis dilewati.`
+          );
+          continue;
+        }
+        seenBatchKeys.add(batchKey);
+
         const match =
           mode !== 'ganti_semua'
             ? existing.find((item) =>
                 cleanNuptk
-                  ? item.nuptk === cleanNuptk
+                  ? item.nuptk.toLowerCase() === cleanNuptk.toLowerCase()
                   : item.nama === cleanNama.toLowerCase()
               )
             : undefined;
@@ -2485,6 +2505,9 @@ export class AppDataStore {
             },
           });
           updatedCount++;
+          existingDetails.push(
+            `${cleanNama}${cleanNuptk ? ` (NUPTK: ${cleanNuptk})` : ''} — Sudah ada di ${lem.nama}, otomatis disesuaikan.`
+          );
         } else {
           toInsert.push({
             nama: cleanNama,
@@ -2519,13 +2542,14 @@ export class AppDataStore {
         }
       }
 
+      const processedCount = insertedCount + updatedCount;
       const { error: uploadLogErr } = await supabase.from('upload_log').insert({
         lembaga_id: lem.id,
         user_id: isUuid(user.id) ? user.id : null,
         user_nama: user.nama,
         nama_file: fileName,
         mode,
-        baris_berhasil: validRows.length,
+        baris_berhasil: processedCount,
         baris_gagal: invalidCount,
       });
       if (uploadLogErr) {
@@ -2534,15 +2558,18 @@ export class AppDataStore {
 
       await this.addActivityLog(
         'UNGGAH_PTK',
-        `Unggah file PTK ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
+        `Unggah file PTK ${fileName} (${insertedCount} baru, ${updatedCount + skippedExistingCount} sudah ada/dilewati, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
         user
       );
       await this.syncFromSupabase(true);
 
       return {
-        successCount: validRows.length,
+        successCount: processedCount,
         insertedCount,
         updatedCount,
+        skippedExistingCount,
+        invalidCount,
+        existingDetails,
       };
     }
 
@@ -2554,13 +2581,25 @@ export class AppDataStore {
     for (const row of validRows) {
       const cleanNuptk = row.nuptk ? String(row.nuptk).trim() : '';
       const cleanNama = String(row.nama || '').trim();
+      const batchKey = getPtkKey(cleanNuptk, cleanNama);
+
+      if (seenBatchKeys.has(batchKey)) {
+        skippedExistingCount++;
+        existingDetails.push(
+          `Baris ${row.rowNumber} (${cleanNama}${cleanNuptk ? `, NUPTK: ${cleanNuptk}` : ''}) — Duplikat dalam file yang sama, otomatis dilewati.`
+        );
+        continue;
+      }
+      seenBatchKeys.add(batchKey);
+
       const existingIdx =
         mode !== 'ganti_semua'
-          ? list.findIndex((p) =>
-              String(p.lembaga_id) === String(lem.id) &&
-              (cleanNuptk
-                ? p.nuptk === cleanNuptk
-                : p.nama.toLowerCase().trim() === cleanNama.toLowerCase())
+          ? list.findIndex(
+              (p) =>
+                String(p.lembaga_id) === String(lem.id) &&
+                (cleanNuptk
+                  ? String(p.nuptk || '').toLowerCase() === cleanNuptk.toLowerCase()
+                  : p.nama.toLowerCase().trim() === cleanNama.toLowerCase())
             )
           : -1;
 
@@ -2575,6 +2614,9 @@ export class AppDataStore {
           updated_at: nowIso,
         };
         updatedCount++;
+        existingDetails.push(
+          `${cleanNama}${cleanNuptk ? ` (NUPTK: ${cleanNuptk})` : ''} — Sudah ada di ${lem.nama}, otomatis disesuaikan.`
+        );
       } else {
         list.push({
           id: `ptk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -2597,6 +2639,7 @@ export class AppDataStore {
 
     saveToStorage('ptk', list);
 
+    const processedCount = insertedCount + updatedCount;
     const uploadLogs = loadFromStorage<UploadLog[]>('upload_logs', []);
     uploadLogs.unshift({
       id: `up-${Date.now()}`,
@@ -2606,7 +2649,7 @@ export class AppDataStore {
       user_nama: user.nama,
       nama_file: fileName,
       mode,
-      baris_berhasil: validRows.length,
+      baris_berhasil: processedCount,
       baris_gagal: invalidCount,
       created_at: nowIso,
     });
@@ -2614,14 +2657,17 @@ export class AppDataStore {
 
     await this.addActivityLog(
       'UNGGAH_PTK',
-      `Unggah file PTK ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
+      `Unggah file PTK ${fileName} (${insertedCount} baru, ${updatedCount + skippedExistingCount} sudah ada/dilewati, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
       user
     );
 
     return {
-      successCount: validRows.length,
+      successCount: processedCount,
       insertedCount,
       updatedCount,
+      skippedExistingCount,
+      invalidCount,
+      existingDetails,
     };
   }
 
@@ -2632,11 +2678,19 @@ export class AppDataStore {
     mode: 'perbarui' | 'ganti_semua',
     fileName: string,
     user: UserProfile
-  ): Promise<{ successCount: number; updatedCount: number; insertedCount: number }> {
+  ): Promise<BulkImportResult> {
     const lem = await this.resolveTargetLembaga(lembagaId, user);
     const nowIso = new Date().toISOString();
     let insertedCount = 0;
     let updatedCount = 0;
+    let skippedExistingCount = 0;
+    const existingDetails: string[] = [];
+    const seenBatchKeys = new Set<string>();
+
+    const getSiswaKey = (nisn: string, nama: string, tgl: string) =>
+      nisn
+        ? `nisn::${nisn.toLowerCase()}`
+        : `nama::${nama.toLowerCase()}|tgl::${tgl}`;
 
     if (isSupabaseConfigured()) {
       const supabase = createClient();
@@ -2673,11 +2727,22 @@ export class AppDataStore {
         const cleanNisn = row.nisn ? String(row.nisn).trim() : '';
         const cleanNama = String(row.nama || '').trim();
         const cleanTgl = String(row.tanggal_lahir || '').trim();
+        const batchKey = getSiswaKey(cleanNisn, cleanNama, cleanTgl);
+
+        if (seenBatchKeys.has(batchKey)) {
+          skippedExistingCount++;
+          existingDetails.push(
+            `Baris ${row.rowNumber} (${cleanNama}${cleanNisn ? `, NISN: ${cleanNisn}` : `, Tgl Lahir: ${cleanTgl}`}) — Duplikat dalam file yang sama, otomatis dilewati.`
+          );
+          continue;
+        }
+        seenBatchKeys.add(batchKey);
+
         const match =
           mode !== 'ganti_semua'
             ? existing.find((item) =>
                 cleanNisn
-                  ? item.nisn === cleanNisn
+                  ? item.nisn.toLowerCase() === cleanNisn.toLowerCase()
                   : item.nama === cleanNama.toLowerCase() && item.tanggal_lahir === cleanTgl
               )
             : undefined;
@@ -2696,6 +2761,9 @@ export class AppDataStore {
             },
           });
           updatedCount++;
+          existingDetails.push(
+            `${cleanNama}${cleanNisn ? ` (NISN: ${cleanNisn})` : ` (Lahir: ${cleanTgl})`} — Sudah ada di ${lem.nama}, otomatis disesuaikan.`
+          );
         } else {
           toInsert.push({
             nisn: cleanNisn || null,
@@ -2731,13 +2799,14 @@ export class AppDataStore {
         }
       }
 
+      const processedCount = insertedCount + updatedCount;
       const { error: uploadLogErr } = await supabase.from('upload_log').insert({
         lembaga_id: lem.id,
         user_id: isUuid(user.id) ? user.id : null,
         user_nama: user.nama,
         nama_file: fileName,
         mode,
-        baris_berhasil: validRows.length,
+        baris_berhasil: processedCount,
         baris_gagal: invalidCount,
       });
       if (uploadLogErr) {
@@ -2747,15 +2816,18 @@ export class AppDataStore {
       await this.syncLembagaStatsInSupabase(supabase, lem.id, nowIso);
       await this.addActivityLog(
         'UNGGAH_DATA',
-        `Unggah file ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
+        `Unggah file ${fileName} (${insertedCount} baru, ${updatedCount + skippedExistingCount} sudah ada/dilewati, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
         user
       );
       await this.syncFromSupabase(true);
 
       return {
-        successCount: validRows.length,
+        successCount: processedCount,
         insertedCount,
         updatedCount,
+        skippedExistingCount,
+        invalidCount,
+        existingDetails,
       };
     }
 
@@ -2764,39 +2836,60 @@ export class AppDataStore {
       list = list.filter((s) => String(s.lembaga_id) !== String(lem.id));
     }
 
-    validRows.forEach((row) => {
+    for (const row of validRows) {
+      const cleanNisn = row.nisn ? String(row.nisn).trim() : '';
+      const cleanNama = String(row.nama || '').trim();
+      const cleanTgl = String(row.tanggal_lahir || '').trim();
+      const batchKey = getSiswaKey(cleanNisn, cleanNama, cleanTgl);
+
+      if (seenBatchKeys.has(batchKey)) {
+        skippedExistingCount++;
+        existingDetails.push(
+          `Baris ${row.rowNumber} (${cleanNama}${cleanNisn ? `, NISN: ${cleanNisn}` : `, Tgl Lahir: ${cleanTgl}`}) — Duplikat dalam file yang sama, otomatis dilewati.`
+        );
+        continue;
+      }
+      seenBatchKeys.add(batchKey);
+
       let existingIdx = -1;
-      if (row.nisn) {
-        existingIdx = list.findIndex(
-          (s) => String(s.lembaga_id) === String(lem.id) && s.nisn === row.nisn
-        );
-      } else {
-        existingIdx = list.findIndex(
-          (s) =>
-            String(s.lembaga_id) === String(lem.id) &&
-            s.nama.toLowerCase().trim() === row.nama.toLowerCase().trim() &&
-            s.tanggal_lahir === row.tanggal_lahir
-        );
+      if (mode !== 'ganti_semua') {
+        if (cleanNisn) {
+          existingIdx = list.findIndex(
+            (s) =>
+              String(s.lembaga_id) === String(lem.id) &&
+              String(s.nisn || '').toLowerCase() === cleanNisn.toLowerCase()
+          );
+        } else {
+          existingIdx = list.findIndex(
+            (s) =>
+              String(s.lembaga_id) === String(lem.id) &&
+              s.nama.toLowerCase().trim() === cleanNama.toLowerCase() &&
+              s.tanggal_lahir === cleanTgl
+          );
+        }
       }
 
-      if (existingIdx !== -1 && mode !== 'ganti_semua') {
+      if (existingIdx !== -1) {
         list[existingIdx] = {
           ...list[existingIdx],
-          nisn: row.nisn || null,
-          nama: row.nama,
-          tanggal_lahir: row.tanggal_lahir,
+          nisn: cleanNisn || null,
+          nama: cleanNama,
+          tanggal_lahir: cleanTgl,
           alamat: row.alamat,
           nama_ayah: row.nama_ayah,
           nama_ibu: row.nama_ibu,
           updated_at: nowIso,
         };
         updatedCount++;
+        existingDetails.push(
+          `${cleanNama}${cleanNisn ? ` (NISN: ${cleanNisn})` : ` (Lahir: ${cleanTgl})`} — Sudah ada di ${lem.nama}, otomatis disesuaikan.`
+        );
       } else {
         list.push({
           id: `sis-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          nisn: row.nisn || null,
-          nama: row.nama,
-          tanggal_lahir: row.tanggal_lahir,
+          nisn: cleanNisn || null,
+          nama: cleanNama,
+          tanggal_lahir: cleanTgl,
           alamat: row.alamat,
           nama_ayah: row.nama_ayah,
           nama_ibu: row.nama_ibu,
@@ -2810,7 +2903,7 @@ export class AppDataStore {
         });
         insertedCount++;
       }
-    });
+    }
 
     saveToStorage('siswa', list);
 
@@ -2824,6 +2917,7 @@ export class AppDataStore {
       saveToStorage('lembaga', lemList);
     }
 
+    const processedCount = insertedCount + updatedCount;
     const uploadLogs = loadFromStorage<UploadLog[]>('upload_logs', []);
     uploadLogs.unshift({
       id: `up-${Date.now()}`,
@@ -2833,7 +2927,7 @@ export class AppDataStore {
       user_nama: user.nama,
       nama_file: fileName,
       mode,
-      baris_berhasil: validRows.length,
+      baris_berhasil: processedCount,
       baris_gagal: invalidCount,
       created_at: nowIso,
     });
@@ -2841,14 +2935,383 @@ export class AppDataStore {
 
     await this.addActivityLog(
       'UNGGAH_DATA',
-      `Unggah file ${fileName} (${validRows.length} berhasil, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
+      `Unggah file ${fileName} (${insertedCount} baru, ${updatedCount + skippedExistingCount} sudah ada/dilewati, ${invalidCount} gagal) untuk ${lem.nama} [Mode: ${mode}]`,
       user
     );
 
     return {
-      successCount: validRows.length,
+      successCount: processedCount,
       insertedCount,
       updatedCount,
+      skippedExistingCount,
+      invalidCount,
+      existingDetails,
+    };
+  }
+
+  static async bulkUpsertLembaga(
+    validRows: ParsedLembagaExcelRow[],
+    invalidCount: number,
+    fileName: string,
+    user: UserProfile,
+    mode: 'lewati' | 'perbarui' = 'lewati'
+  ): Promise<BulkImportResult> {
+    if (normalizeRole(user.role) !== 'admin_dinas') {
+      throw new Error('Hanya Admin Dinas yang dapat mengimpor data lembaga.');
+    }
+
+    const nowIso = new Date().toISOString();
+    let insertedCount = 0;
+    let updatedCount = 0;
+    let skippedExistingCount = 0;
+    const existingDetails: string[] = [];
+    const seenBatchKeys = new Set<string>();
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+
+      const { data: existingRows, error: fetchErr } = await supabase
+        .from('lembaga')
+        .select('id, nama, npsn, kecamatan_id');
+      if (fetchErr) {
+        throw new Error(`Gagal membaca data lembaga eksisting: ${fetchErr.message}`);
+      }
+
+      const existing = (existingRows || []).map((row) => ({
+        id: String(row.id),
+        nama: String(row.nama || '').toLowerCase().trim(),
+        npsn: row.npsn ? String(row.npsn).trim() : '',
+        kecamatan_id: String(row.kecamatan_id || ''),
+      }));
+
+      const toUpdate: Array<{ id: string; payload: Record<string, any> }> = [];
+      const toInsert: Array<Record<string, any>> = [];
+
+      for (const row of validRows) {
+        const cleanNama = String(row.nama || '').trim();
+        const cleanNpsn = String(row.npsn || '').trim();
+        const resolvedKec = await this.resolveKecamatan(
+          null,
+          row.kecamatan_nama,
+          cleanNama
+        );
+
+        const batchKey = cleanNpsn
+          ? `npsn::${cleanNpsn.toLowerCase()}`
+          : `lem::${resolvedKec.id}::${cleanNama.toLowerCase()}`;
+
+        if (seenBatchKeys.has(batchKey)) {
+          skippedExistingCount++;
+          existingDetails.push(
+            `Baris ${row.rowNumber} (${cleanNama}${cleanNpsn ? `, NPSN: ${cleanNpsn}` : ''}) — Duplikat dalam file yang sama, otomatis dilewati.`
+          );
+          continue;
+        }
+        seenBatchKeys.add(batchKey);
+
+        const match = existing.find((item) =>
+          cleanNpsn
+            ? item.npsn.toLowerCase() === cleanNpsn.toLowerCase()
+            : item.kecamatan_id === resolvedKec.id &&
+              item.nama === cleanNama.toLowerCase()
+        );
+
+        if (match) {
+          if (mode === 'perbarui') {
+            toUpdate.push({
+              id: match.id,
+              payload: {
+                nama: cleanNama,
+                npsn: cleanNpsn || null,
+                jenjang: row.jenjang || 'TK',
+                kecamatan_id: resolvedKec.id,
+                desa: String(row.desa || '-').trim(),
+                alamat: String(row.alamat || '-').trim(),
+                status: row.status === 'Negeri' ? 'Negeri' : 'Swasta',
+                kontak: String(row.kontak || '').trim() || null,
+                updated_at: nowIso,
+              },
+            });
+            updatedCount++;
+            existingDetails.push(
+              `${cleanNama} (Kec. ${resolvedKec.nama}${cleanNpsn ? `, NPSN: ${cleanNpsn}` : ''}) — Sudah ada di Supabase, profil otomatis disesuaikan.`
+            );
+          } else {
+            skippedExistingCount++;
+            existingDetails.push(
+              `${cleanNama} (Kec. ${resolvedKec.nama}${cleanNpsn ? `, NPSN: ${cleanNpsn}` : ''}) — Sudah terdaftar di Supabase, otomatis dilewati.`
+            );
+          }
+        } else {
+          toInsert.push({
+            nama: cleanNama,
+            npsn: cleanNpsn || null,
+            jenjang: row.jenjang || 'TK',
+            kecamatan_id: resolvedKec.id,
+            desa: String(row.desa || '-').trim(),
+            alamat: String(row.alamat || '-').trim(),
+            status: row.status === 'Negeri' ? 'Negeri' : 'Swasta',
+            kontak: String(row.kontak || '').trim() || null,
+            aktif: true,
+            total_siswa: 0,
+          });
+          insertedCount++;
+        }
+      }
+
+      for (let i = 0; i < toUpdate.length; i += 20) {
+        const chunk = toUpdate.slice(i, i + 20);
+        const results = await Promise.all(
+          chunk.map((item) =>
+            supabase.from('lembaga').update(item.payload).eq('id', item.id)
+          )
+        );
+        const failed = results.find((res) => res.error);
+        if (failed?.error) {
+          throw new Error(`Gagal memperbarui lembaga di Supabase: ${failed.error.message}`);
+        }
+      }
+
+      for (let i = 0; i < toInsert.length; i += 100) {
+        const chunk = toInsert.slice(i, i + 100);
+        const { error: insertErr } = await supabase.from('lembaga').insert(chunk);
+        if (insertErr) {
+          throw new Error(`Gagal menyimpan lembaga baru ke Supabase: ${insertErr.message}`);
+        }
+      }
+
+      await this.addActivityLog(
+        'UNGGAH_LEMBAGA',
+        `Impor lembaga ${fileName}: ${insertedCount} baru disimpan, ${updatedCount} disesuaikan, ${skippedExistingCount} sudah ada dilewati, ${invalidCount} format error [Mode: ${mode}]`,
+        user
+      );
+      await this.syncFromSupabase(true);
+
+      return {
+        successCount: insertedCount + updatedCount,
+        insertedCount,
+        updatedCount,
+        skippedExistingCount,
+        invalidCount,
+        existingDetails,
+      };
+    }
+
+    const list = loadFromStorage<Lembaga[]>('lembaga', INITIAL_LEMBAGA);
+    for (const row of validRows) {
+      const cleanNama = String(row.nama || '').trim();
+      const cleanNpsn = String(row.npsn || '').trim();
+      const resolvedKec = await this.resolveKecamatan(
+        null,
+        row.kecamatan_nama,
+        cleanNama
+      );
+      const batchKey = cleanNpsn
+        ? `npsn::${cleanNpsn.toLowerCase()}`
+        : `lem::${resolvedKec.id}::${cleanNama.toLowerCase()}`;
+
+      if (seenBatchKeys.has(batchKey)) {
+        skippedExistingCount++;
+        existingDetails.push(
+          `Baris ${row.rowNumber} (${cleanNama}) — Duplikat dalam file, otomatis dilewati.`
+        );
+        continue;
+      }
+      seenBatchKeys.add(batchKey);
+
+      const matchIdx = list.findIndex((item) =>
+        cleanNpsn
+          ? String(item.npsn || '').toLowerCase() === cleanNpsn.toLowerCase()
+          : String(item.kecamatan_id) === String(resolvedKec.id) &&
+            item.nama.toLowerCase().trim() === cleanNama.toLowerCase()
+      );
+
+      if (matchIdx !== -1) {
+        if (mode === 'perbarui') {
+          list[matchIdx] = {
+            ...list[matchIdx],
+            nama: cleanNama,
+            npsn: cleanNpsn || list[matchIdx].npsn,
+            jenjang: row.jenjang || list[matchIdx].jenjang,
+            kecamatan_id: resolvedKec.id,
+            kecamatan_nama: resolvedKec.nama,
+            desa: String(row.desa || '-').trim(),
+            alamat: String(row.alamat || '-').trim(),
+            status: row.status === 'Negeri' ? 'Negeri' : 'Swasta',
+            kontak: String(row.kontak || '').trim(),
+          };
+          updatedCount++;
+          existingDetails.push(
+            `${cleanNama} (Kec. ${resolvedKec.nama}) — Sudah ada, otomatis disesuaikan.`
+          );
+        } else {
+          skippedExistingCount++;
+          existingDetails.push(
+            `${cleanNama} (Kec. ${resolvedKec.nama}) — Sudah ada, otomatis dilewati.`
+          );
+        }
+      } else {
+        list.push({
+          id: `lem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          nama: cleanNama,
+          npsn: cleanNpsn,
+          jenjang: row.jenjang || 'TK',
+          kecamatan_id: resolvedKec.id,
+          kecamatan_nama: resolvedKec.nama,
+          desa: String(row.desa || '-').trim(),
+          alamat: String(row.alamat || '-').trim(),
+          status: row.status === 'Negeri' ? 'Negeri' : 'Swasta',
+          kontak: String(row.kontak || '').trim(),
+          total_siswa: 0,
+          last_upload: null,
+          aktif: true,
+        });
+        insertedCount++;
+      }
+    }
+
+    saveToStorage('lembaga', list);
+    await this.addActivityLog(
+      'UNGGAH_LEMBAGA',
+      `Impor lembaga ${fileName}: ${insertedCount} baru, ${updatedCount} disesuaikan, ${skippedExistingCount} dilewati`,
+      user
+    );
+
+    return {
+      successCount: insertedCount + updatedCount,
+      insertedCount,
+      updatedCount,
+      skippedExistingCount,
+      invalidCount,
+      existingDetails,
+    };
+  }
+
+  static async bulkUpsertKecamatan(
+    validRows: ParsedKecamatanExcelRow[],
+    invalidCount: number,
+    fileName: string,
+    user: UserProfile
+  ): Promise<BulkImportResult> {
+    if (normalizeRole(user.role) !== 'admin_dinas') {
+      throw new Error('Hanya Admin Dinas yang dapat mengimpor data kecamatan.');
+    }
+
+    let insertedCount = 0;
+    let skippedExistingCount = 0;
+    const existingDetails: string[] = [];
+    const seenSlugs = new Set<string>();
+
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      const { data: existingRows, error: fetchErr } = await supabase
+        .from('kecamatan')
+        .select('id, nama');
+      if (fetchErr) {
+        throw new Error(`Gagal membaca data kecamatan eksisting: ${fetchErr.message}`);
+      }
+
+      const existingSlugs = new Set(
+        (existingRows || []).map((row) => normalizeKecamatanSlug(String(row.nama || '')))
+      );
+
+      const toInsert: Array<{ nama: string }> = [];
+
+      for (const row of validRows) {
+        const cleanNama = String(row.nama || '')
+          .replace(/^kec\.?\s+/i, '')
+          .replace(/^kecamatan\s+/i, '')
+          .trim();
+        const slug = normalizeKecamatanSlug(cleanNama);
+
+        if (!slug) continue;
+
+        if (seenSlugs.has(slug)) {
+          skippedExistingCount++;
+          existingDetails.push(
+            `Baris ${row.rowNumber} (Kec. ${cleanNama}) — Duplikat dalam file yang sama, otomatis dilewati.`
+          );
+          continue;
+        }
+        seenSlugs.add(slug);
+
+        if (existingSlugs.has(slug)) {
+          skippedExistingCount++;
+          existingDetails.push(
+            `Kec. ${cleanNama} — Sudah terdaftar di Supabase, otomatis dilewati.`
+          );
+        } else {
+          existingSlugs.add(slug);
+          toInsert.push({ nama: cleanNama });
+          insertedCount++;
+        }
+      }
+
+      if (toInsert.length > 0) {
+        const { error: insertErr } = await supabase
+          .from('kecamatan')
+          .insert(toInsert);
+        if (insertErr) {
+          throw new Error(`Gagal menyimpan kecamatan baru ke Supabase: ${insertErr.message}`);
+        }
+      }
+
+      await this.addActivityLog(
+        'UNGGAH_KECAMATAN',
+        `Impor kecamatan ${fileName}: ${insertedCount} baru disimpan, ${skippedExistingCount} sudah ada dilewati, ${invalidCount} gagal`,
+        user
+      );
+      await this.syncFromSupabase(true);
+
+      return {
+        successCount: insertedCount,
+        insertedCount,
+        updatedCount: 0,
+        skippedExistingCount,
+        invalidCount,
+        existingDetails,
+      };
+    }
+
+    const list = this.getKecamatan();
+    const existingSlugs = new Set(list.map((k) => normalizeKecamatanSlug(k.nama)));
+    for (const row of validRows) {
+      const cleanNama = String(row.nama || '').trim();
+      const slug = normalizeKecamatanSlug(cleanNama);
+      if (!slug) continue;
+      if (seenSlugs.has(slug)) {
+        skippedExistingCount++;
+        existingDetails.push(
+          `Baris ${row.rowNumber} (Kec. ${cleanNama}) — Duplikat dalam file, otomatis dilewati.`
+        );
+        continue;
+      }
+      seenSlugs.add(slug);
+
+      if (existingSlugs.has(slug)) {
+        skippedExistingCount++;
+        existingDetails.push(`Kec. ${cleanNama} — Sudah terdaftar, otomatis dilewati.`);
+      } else {
+        existingSlugs.add(slug);
+        list.push({ id: `kec-${slug}`, nama: cleanNama });
+        insertedCount++;
+      }
+    }
+
+    saveToStorage('kecamatan', list);
+    await this.addActivityLog(
+      'UNGGAH_KECAMATAN',
+      `Impor kecamatan ${fileName}: ${insertedCount} baru, ${skippedExistingCount} dilewati`,
+      user
+    );
+
+    return {
+      successCount: insertedCount,
+      insertedCount,
+      updatedCount: 0,
+      skippedExistingCount,
+      invalidCount,
+      existingDetails,
     };
   }
 

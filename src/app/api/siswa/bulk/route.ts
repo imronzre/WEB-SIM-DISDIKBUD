@@ -25,51 +25,92 @@ export async function POST(req: NextRequest) {
     const existing = existingSiswa || [];
     let inserted = 0;
     let updated = 0;
+    let skippedExisting = 0;
+    const existingDetails: string[] = [];
+    const seenBatchKeys = new Set<string>();
+    const nowIso = new Date().toISOString();
 
     for (const row of validRows) {
+      const cleanNisn = row.nisn ? String(row.nisn).trim() : '';
+      const cleanNama = String(row.nama || '').trim();
+      const cleanTgl = String(row.tanggal_lahir || '').trim();
+      const batchKey = cleanNisn
+        ? `nisn::${cleanNisn.toLowerCase()}`
+        : `nama::${cleanNama.toLowerCase()}|tgl::${cleanTgl}`;
+
+      if (seenBatchKeys.has(batchKey)) {
+        skippedExisting++;
+        existingDetails.push(
+          `${cleanNama}${cleanNisn ? ` (NISN: ${cleanNisn})` : ` (Lahir: ${cleanTgl})`} — Duplikat dalam file yang sama, otomatis dilewati.`
+        );
+        continue;
+      }
+      seenBatchKeys.add(batchKey);
+
       let matchId: string | null = null;
 
-      if (row.nisn) {
-        const found = existing.find((s) => s.nisn === row.nisn);
-        if (found) matchId = found.id;
-      } else {
-        const found = existing.find(
-          (s) =>
-            s.nama.toLowerCase().trim() === row.nama.toLowerCase().trim() &&
-            s.tanggal_lahir === row.tanggal_lahir
-        );
-        if (found) matchId = found.id;
+      if (mode !== 'ganti_semua') {
+        if (cleanNisn) {
+          const found = existing.find(
+            (s) => String(s.nisn || '').trim().toLowerCase() === cleanNisn.toLowerCase()
+          );
+          if (found) matchId = found.id;
+        } else {
+          const found = existing.find(
+            (s) =>
+              String(s.nama || '').toLowerCase().trim() === cleanNama.toLowerCase() &&
+              String(s.tanggal_lahir || '').trim() === cleanTgl
+          );
+          if (found) matchId = found.id;
+        }
       }
 
-      if (matchId && mode !== 'ganti_semua') {
-        // Update
+      if (matchId) {
         await supabase
           .from('siswa')
           .update({
-            nisn: row.nisn || null,
-            nama: row.nama,
-            tanggal_lahir: row.tanggal_lahir,
-            alamat: row.alamat,
-            nama_ayah: row.nama_ayah,
-            nama_ibu: row.nama_ibu,
-            updated_at: new Date().toISOString(),
+            nisn: cleanNisn || null,
+            nama: cleanNama,
+            tanggal_lahir: cleanTgl,
+            alamat: String(row.alamat || '').trim(),
+            nama_ayah: String(row.nama_ayah || '').trim(),
+            nama_ibu: String(row.nama_ibu || '').trim(),
+            updated_at: nowIso,
           })
           .eq('id', matchId);
         updated++;
+        existingDetails.push(
+          `${cleanNama}${cleanNisn ? ` (NISN: ${cleanNisn})` : ` (Lahir: ${cleanTgl})`} — Sudah ada di sistem, otomatis disesuaikan.`
+        );
       } else {
-        // Insert
         await supabase.from('siswa').insert({
-          nisn: row.nisn || null,
-          nama: row.nama,
-          tanggal_lahir: row.tanggal_lahir,
-          alamat: row.alamat,
-          nama_ayah: row.nama_ayah,
-          nama_ibu: row.nama_ibu,
+          nisn: cleanNisn || null,
+          nama: cleanNama,
+          tanggal_lahir: cleanTgl,
+          alamat: String(row.alamat || '').trim(),
+          nama_ayah: String(row.nama_ayah || '').trim(),
+          nama_ibu: String(row.nama_ibu || '').trim(),
           lembaga_id: lembagaId,
         });
         inserted++;
       }
     }
+
+    const { count: latestTotalSiswa } = await supabase
+      .from('siswa')
+      .select('id', { count: 'exact', head: true })
+      .eq('lembaga_id', lembagaId);
+
+    await supabase
+      .from('lembaga')
+      .update({
+        total_siswa: typeof latestTotalSiswa === 'number' ? latestTotalSiswa : inserted + updated,
+        last_upload: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', lembagaId);
+
+    const processedCount = inserted + updated;
 
     // 3. Catat upload_log
     await supabase.from('upload_log').insert({
@@ -78,7 +119,7 @@ export async function POST(req: NextRequest) {
       user_nama: user?.nama || 'Petugas',
       nama_file: fileName,
       mode: mode || 'perbarui',
-      baris_berhasil: validRows.length,
+      baris_berhasil: processedCount,
       baris_gagal: invalidCount || 0,
     });
 
@@ -88,14 +129,17 @@ export async function POST(req: NextRequest) {
       user_nama: user?.nama || 'Petugas',
       user_role: user?.role || 'lembaga',
       aksi: 'UNGGAH_DATA',
-      detail: `Unggah berkas ${fileName}: ${validRows.length} berhasil, ${invalidCount || 0} gagal [Mode: ${mode}]`,
+      detail: `Unggah berkas ${fileName}: ${inserted} baru, ${updated + skippedExisting} sudah ada/dilewati, ${invalidCount || 0} gagal [Mode: ${mode}]`,
     });
 
     return NextResponse.json({
       success: true,
-      successCount: validRows.length,
+      successCount: processedCount,
       insertedCount: inserted,
       updatedCount: updated,
+      skippedExistingCount: skippedExisting,
+      invalidCount: invalidCount || 0,
+      existingDetails,
     });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

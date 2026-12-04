@@ -1,14 +1,48 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
-import { MapPin, School, Users, Search, ArrowRight, ShieldAlert, Download, Printer } from 'lucide-react';
+import {
+  MapPin,
+  School,
+  Users,
+  Search,
+  ArrowRight,
+  ShieldAlert,
+  Download,
+  Printer,
+  UploadCloud,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
+import { ImportResultModal } from '@/components/ui/ImportResultModal';
 import { AppDataStore } from '@/lib/store';
-import { Kecamatan, UserProfile, normalizeRole } from '@/lib/types';
+import {
+  Kecamatan,
+  UserProfile,
+  ParsedKecamatanExcelRow,
+  BulkImportResult,
+  normalizeRole,
+} from '@/lib/types';
+import {
+  generateKecamatanTemplate,
+  parseAndValidateKecamatanExcel,
+  generateKecamatanErrorReport,
+} from '@/lib/excel';
+
+function normalizeKecamatanNameKey(raw?: string | null): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/^kec\.?\s+/i, '')
+    .replace(/^kecamatan\s+/i, '')
+    .replace(/[^a-z0-9]/g, '');
+}
 
 export default function KecamatanPage() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -17,28 +51,43 @@ export default function KecamatanPage() {
   >([]);
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Modal Unggah Excel Kecamatan
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadFileName, setUploadFileName] = useState('');
+  const [parsedRows, setParsedRows] = useState<ParsedKecamatanExcelRow[]>([]);
+  const [isParsingFile, setIsParsingFile] = useState(false);
+  const [isSavingUpload, setIsSavingUpload] = useState(false);
+  const [uploadFeedback, setUploadFeedback] = useState('');
+  const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
+  const [isImportResultOpen, setIsImportResultOpen] = useState(false);
+
+  const buildKecamatanStats = () => {
+    const user = AppDataStore.getCurrentUser();
+    setCurrentUser(user);
+
+    const kList = AppDataStore.getKecamatan();
+    const lList = AppDataStore.getLembagaList();
+    const sList = AppDataStore.getSiswaList();
+
+    const enriched = kList.map((k) => {
+      const lemCount = lList.filter(
+        (l) => String(l.kecamatan_id) === String(k.id)
+      ).length;
+      const sisCount = sList.filter(
+        (s) => String(s.kecamatan_id) === String(k.id)
+      ).length;
+      return {
+        ...k,
+        total_lembaga: lemCount,
+        total_siswa: sisCount,
+      };
+    });
+
+    setKecamatanList(enriched);
+  };
+
   useEffect(() => {
-    const buildKecamatanStats = () => {
-      const user = AppDataStore.getCurrentUser();
-      setCurrentUser(user);
-
-      const kList = AppDataStore.getKecamatan();
-      const lList = AppDataStore.getLembagaList();
-      const sList = AppDataStore.getSiswaList();
-
-      const enriched = kList.map((k) => {
-        const lemCount = lList.filter((l) => String(l.kecamatan_id) === String(k.id)).length;
-        const sisCount = sList.filter((s) => String(s.kecamatan_id) === String(k.id)).length;
-        return {
-          ...k,
-          total_lembaga: lemCount,
-          total_siswa: sisCount,
-        };
-      });
-
-      setKecamatanList(enriched);
-    };
-
     const init = async () => {
       buildKecamatanStats();
       await AppDataStore.syncFromSupabase();
@@ -49,7 +98,6 @@ export default function KecamatanPage() {
 
   if (!currentUser) return null;
 
-  // PRD Role Check: Admin only can manage master data kecamatan
   if (normalizeRole(currentUser.role) !== 'admin_dinas') {
     return (
       <AppLayout title="Akses Dibatasi">
@@ -70,6 +118,18 @@ export default function KecamatanPage() {
     k.nama.toLowerCase().includes(searchQuery.toLowerCase().trim())
   );
 
+  const existingSlugs = new Set(
+    kecamatanList.map((k) => normalizeKecamatanNameKey(k.nama))
+  );
+
+  const isRowExisting = (row: ParsedKecamatanExcelRow) =>
+    row.isValid && existingSlugs.has(normalizeKecamatanNameKey(row.nama));
+
+  const validUploadCount = parsedRows.filter((r) => r.isValid).length;
+  const invalidUploadCount = parsedRows.filter((r) => !r.isValid).length;
+  const existingMatchCount = parsedRows.filter((r) => isRowExisting(r)).length;
+  const newEstimatedCount = Math.max(0, validUploadCount - existingMatchCount);
+
   const handleExportExcel = () => {
     const rows = filtered.map((k, idx) => ({
       No: idx + 1,
@@ -88,6 +148,80 @@ export default function KecamatanPage() {
     );
   };
 
+  const handleDownloadTemplate = () => {
+    const bytes = generateKecamatanTemplate();
+    const blob = new Blob([bytes as unknown as BlobPart], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Template_Data_Kecamatan_Boyolali.xlsx';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadFileName(file.name);
+    setUploadFeedback('');
+    setIsParsingFile(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const { rows } = parseAndValidateKecamatanExcel(buffer);
+      setParsedRows(rows);
+    } catch (err: any) {
+      setUploadFeedback(err?.message || 'Gagal membaca file Excel kecamatan.');
+    } finally {
+      setIsParsingFile(false);
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleDownloadErrors = () => {
+    const bytes = generateKecamatanErrorReport(parsedRows);
+    const blob = new Blob([bytes as unknown as BlobPart], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Laporan_Error_Kecamatan_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveUpload = async () => {
+    setUploadFeedback('');
+    const validRows = parsedRows.filter((r) => r.isValid);
+    if (validRows.length === 0) {
+      setUploadFeedback('Tidak ada baris kecamatan valid untuk disimpan.');
+      return;
+    }
+
+    setIsSavingUpload(true);
+    try {
+      const res = await AppDataStore.bulkUpsertKecamatan(
+        validRows,
+        invalidUploadCount,
+        uploadFileName || 'Data_Kecamatan_Boyolali.xlsx',
+        currentUser
+      );
+      setIsUploadModalOpen(false);
+      setParsedRows([]);
+      setUploadFileName('');
+      setUploadFeedback('');
+      buildKecamatanStats();
+      setImportResult(res);
+      setIsImportResultOpen(true);
+    } catch (err: any) {
+      setUploadFeedback(err?.message || 'Gagal mengimpor data kecamatan ke Supabase.');
+    } finally {
+      setIsSavingUpload(false);
+    }
+  };
+
   const handlePrint = () => {
     window.print();
   };
@@ -95,7 +229,7 @@ export default function KecamatanPage() {
   return (
     <AppLayout
       title="Master Data Kecamatan Boyolali"
-      subtitle="Daftar wilayah administrasi 22 kecamatan di Kabupaten Boyolali"
+      subtitle="Daftar wilayah administrasi kecamatan di Kabupaten Boyolali"
       breadcrumbs={[{ label: 'Kecamatan' }]}
     >
       <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
@@ -115,7 +249,7 @@ export default function KecamatanPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:w-64">
+          <div className="relative w-full sm:w-56">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
@@ -125,6 +259,27 @@ export default function KecamatanPage() {
               className="w-full pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-1 focus:ring-blue-600 outline-none"
             />
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleDownloadTemplate}
+            leftIcon={<Download className="w-4 h-4" />}
+          >
+            Template Excel
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setParsedRows([]);
+              setUploadFileName('');
+              setUploadFeedback('');
+              setIsUploadModalOpen(true);
+            }}
+            leftIcon={<UploadCloud className="w-4 h-4" />}
+          >
+            Unggah Excel
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -193,6 +348,166 @@ export default function KecamatanPage() {
           </Card>
         ))}
       </div>
+
+      {/* Modal Unggah Excel Kecamatan */}
+      <Modal
+        isOpen={isUploadModalOpen}
+        onClose={() => !isSavingUpload && setIsUploadModalOpen(false)}
+        title="Unggah Master Data Kecamatan"
+        description="Kecamatan yang sudah ada di sistem otomatis dilewati tanpa memblokir proses impor."
+        maxWidth="lg"
+      >
+        <div className="space-y-4 text-xs">
+          {uploadFeedback && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{uploadFeedback}</span>
+            </div>
+          )}
+
+          <div
+            onClick={() => fileInputRef.current?.click()}
+            className="border-2 border-dashed border-slate-300 hover:border-blue-600 rounded-xl p-5 text-center cursor-pointer bg-slate-50/60"
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+            <UploadCloud className="w-7 h-7 mx-auto text-blue-600 mb-1.5" />
+            <p className="font-bold text-slate-800">
+              {isParsingFile
+                ? 'Memvalidasi file kecamatan...'
+                : uploadFileName || 'Klik untuk memilih file Excel Kecamatan (.xlsx / .csv)'}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Kolom wajib: <strong>Nama Kecamatan</strong>. Kecamatan eksisting otomatis dilewati.
+            </p>
+          </div>
+
+          {parsedRows.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="success">{newEstimatedCount} Baru</Badge>
+                  {existingMatchCount > 0 && (
+                    <Badge variant="info">
+                      {existingMatchCount} Sudah Ada (Otomatis Dilewati)
+                    </Badge>
+                  )}
+                  {invalidUploadCount > 0 && (
+                    <Badge variant="danger">{invalidUploadCount} Error Format</Badge>
+                  )}
+                </div>
+                {invalidUploadCount > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleDownloadErrors}
+                    leftIcon={<Download className="w-3.5 h-3.5" />}
+                  >
+                    Unduh Error
+                  </Button>
+                )}
+              </div>
+
+              <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-slate-100 sticky top-0">
+                    <tr>
+                      <th className="py-2 px-2">Baris</th>
+                      <th className="py-2 px-2">Status</th>
+                      <th className="py-2 px-2">Nama Kecamatan</th>
+                      <th className="py-2 px-2">Keterangan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {parsedRows.map((r) => {
+                      const alreadyExists = isRowExisting(r);
+                      const note =
+                        r.errors.length > 0
+                          ? r.errors.join('; ')
+                          : r.warnings.length > 0
+                          ? r.warnings.join('; ')
+                          : alreadyExists
+                          ? 'Sudah terdaftar di sistem — otomatis dilewati'
+                          : 'Kecamatan baru';
+                      return (
+                        <tr
+                          key={r.rowNumber}
+                          className={
+                            !r.isValid
+                              ? 'bg-rose-50/50'
+                              : alreadyExists || r.warnings.length > 0
+                              ? 'bg-blue-50/40'
+                              : ''
+                          }
+                        >
+                          <td className="py-1.5 px-2 font-mono">{r.rowNumber}</td>
+                          <td className="py-1.5 px-2">
+                            {!r.isValid ? (
+                              <span className="text-rose-700 font-semibold">Error</span>
+                            ) : alreadyExists ? (
+                              <span className="text-blue-700 font-semibold">Sudah Ada</span>
+                            ) : (
+                              <span className="text-emerald-700 font-semibold inline-flex items-center gap-1">
+                                <CheckCircle2 className="w-3 h-3" /> Baru
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-2 font-medium">{r.nama || '-'}</td>
+                          <td
+                            className={`py-1.5 px-2 ${
+                              r.errors.length > 0
+                                ? 'text-rose-700'
+                                : alreadyExists || r.warnings.length > 0
+                                ? 'text-blue-700'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {note}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsUploadModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={validUploadCount === 0 || isParsingFile || isSavingUpload}
+              onClick={handleSaveUpload}
+            >
+              {isSavingUpload ? 'Memproses...' : `Proses ${validUploadCount} Baris Valid`}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <ImportResultModal
+        isOpen={isImportResultOpen}
+        onClose={() => setIsImportResultOpen(false)}
+        title="Hasil Impor Data Kecamatan"
+        entityLabel="kecamatan"
+        result={importResult}
+      />
     </AppLayout>
   );
 }

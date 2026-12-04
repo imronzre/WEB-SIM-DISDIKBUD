@@ -122,3 +122,35 @@ export interface ParsedExcelRow {
   errors: string[];
   warnings: string[];
 }
+
+export interface ParsedLembagaExcelRow {
+  rowNumber: number;
+  nama: string;
+  npsn: string;
+  jenjang: Jenjang;
+  kecamatan_nama: string;
+  desa: string;
+  alamat: string;
+  status: StatusLembaga;
+  kontak: string;
+  isValid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface ParsedKecamatanExcelRow {
+  rowNumber: number;
+  nama: string;
+  isValid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface BulkImportResult {
+  successCount: number;
+  insertedCount: number;
+  updatedCount: number;
+  skippedExistingCount: number;
+  invalidCount: number;
+  existingDetails: string[];
+}

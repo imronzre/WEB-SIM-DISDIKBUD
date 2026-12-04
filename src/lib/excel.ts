@@ -1,5 +1,13 @@
 import * as XLSX from 'xlsx';
-import { ParsedExcelRow, PTK, Siswa } from './types';
+import {
+  Jenjang,
+  ParsedExcelRow,
+  ParsedKecamatanExcelRow,
+  ParsedLembagaExcelRow,
+  PTK,
+  Siswa,
+  StatusLembaga,
+} from './types';
 
 export interface ParsedPTKExcelRow {
   rowNumber: number;
@@ -215,7 +223,9 @@ export function parseAndValidateExcel(buffer: ArrayBuffer): {
 
     if (nama && dateParsed.isoDate) {
       if (seenKeys.has(uniqueKey)) {
-        errors.push(`Duplikat di baris ${seenKeys.get(uniqueKey)} dalam file yang sama`);
+        warnings.push(
+          `Duplikat dengan baris ${seenKeys.get(uniqueKey)} dalam file (otomatis dilewati agar tidak ganda)`
+        );
       } else {
         seenKeys.set(uniqueKey, rowNumber);
       }
@@ -407,6 +417,7 @@ export function parseAndValidatePTKExcel(buffer: ArrayBuffer): {
   });
 
   const parsedRows: ParsedPTKExcelRow[] = [];
+  const seenKeys = new Map<string, number>();
 
   rawRows.forEach((row, idx) => {
     const rowNumber = idx + 2;
@@ -457,6 +468,19 @@ export function parseAndValidatePTKExcel(buffer: ArrayBuffer): {
 
     if (!cleanWa || cleanWa.length < 9) {
       errors.push('No. WhatsApp wajib diisi (minimal 9 digit angka)');
+    }
+
+    const ptkKey = cleanNuptk
+      ? `NUPTK:${cleanNuptk}`
+      : `NAMA:${nama.toLowerCase().trim()}`;
+    if (nama) {
+      if (seenKeys.has(ptkKey)) {
+        warnings.push(
+          `Duplikat dengan baris ${seenKeys.get(ptkKey)} dalam file (otomatis dilewati agar tidak ganda)`
+        );
+      } else {
+        seenKeys.set(ptkKey, rowNumber);
+      }
     }
 
     parsedRows.push({
@@ -562,5 +586,312 @@ export function exportPTKToExcel(ptkList: PTK[]): Uint8Array {
   ];
 
   XLSX.utils.book_append_sheet(wb, ws, 'Data PTK');
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+}
+
+/**
+ * Template, Parser & Laporan Error Excel Lembaga
+ */
+export function generateLembagaTemplate(): Uint8Array {
+  const wb = XLSX.utils.book_new();
+
+  const templateData = [
+    [
+      'Nama Lembaga',
+      'NPSN',
+      'Jenjang',
+      'Kecamatan',
+      'Desa / Kelurahan',
+      'Alamat Lengkap',
+      'Status',
+      'Kontak',
+    ],
+    [
+      'TK Pertiwi Contoh Boyolali',
+      '20339999',
+      'TK',
+      'Boyolali',
+      'Siswodipuran',
+      'Jl. Pandanaran No. 100',
+      'Swasta',
+      '081234567890',
+    ],
+    [
+      'KB Harapan Bangsa',
+      '',
+      'KB',
+      'Ampel',
+      'Candi',
+      'Dusun Krajan RT 01/02',
+      'Swasta',
+      '085612345678',
+    ],
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(templateData);
+  ws['!cols'] = [
+    { wch: 30 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 32 },
+    { wch: 12 },
+    { wch: 18 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Template Lembaga');
+
+  const instructionData = [
+    ['PETUNJUK PENGISIAN DATA LEMBAGA PAUDNI BOYOLALI'],
+    ['1. Kolom Nama Lembaga: WAJIB diisi.'],
+    ['2. Kolom NPSN: Opsional (8 digit angka jika ada).'],
+    ['3. Kolom Jenjang: TK, KB, SPS, TPA, PAUD, atau Posyandu (default TK).'],
+    ['4. Kolom Kecamatan: WAJIB diisi nama kecamatan di Kab. Boyolali (contoh: Boyolali, Selo, Ampel).'],
+    ['5. Kolom Desa / Kelurahan & Alamat: Disarankan diisi (otomatis "-" jika dikosongkan).'],
+    ['6. Kolom Status: Negeri atau Swasta (default Swasta).'],
+    ['7. Baris yang sudah ada di sistem (NPSN sama atau Nama+Kecamatan sama) akan otomatis dilewati/disesuaikan tanpa memblokir proses unggah.'],
+  ];
+  const wsPetunjuk = XLSX.utils.aoa_to_sheet(instructionData);
+  wsPetunjuk['!cols'] = [{ wch: 88 }];
+  XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk Pengisian');
+
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+}
+
+function normalizeLembagaJenjang(raw: string): Jenjang {
+  const upper = raw.trim().toUpperCase();
+  if (upper === 'KB' || upper.includes('KELOMPOK BERMAIN')) return 'KB';
+  if (upper === 'SPS' || upper.includes('SATUAN PAUD')) return 'SPS';
+  if (upper === 'TPA' || upper.includes('PENITIPAN')) return 'TPA';
+  if (upper === 'PAUD') return 'PAUD';
+  if (upper === 'POSYANDU') return 'Posyandu';
+  return 'TK';
+}
+
+export function parseAndValidateLembagaExcel(buffer: ArrayBuffer): {
+  rows: ParsedLembagaExcelRow[];
+  totalRows: number;
+  validRowsCount: number;
+  invalidRowsCount: number;
+} {
+  const wb = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = wb.SheetNames[0];
+  const ws = wb.Sheets[firstSheetName];
+  const rawRows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, {
+    defval: '',
+  });
+
+  const parsedRows: ParsedLembagaExcelRow[] = [];
+  const seenKeys = new Map<string, number>();
+
+  rawRows.forEach((row, idx) => {
+    const rowNumber = idx + 2;
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    const findVal = (keywords: string[]): string => {
+      for (const k of Object.keys(row)) {
+        const cleanK = k.toLowerCase().trim();
+        for (const kw of keywords) {
+          if (cleanK.includes(kw)) {
+            return String(row[k] ?? '').trim();
+          }
+        }
+      }
+      return '';
+    };
+
+    const nama = findVal(['nama lembaga', 'nama sekolah', 'lembaga', 'nama']);
+    const npsnRaw = findVal(['npsn']);
+    const cleanNpsn = npsnRaw.replace(/[^0-9]/g, '').trim();
+    const jenjangRaw = findVal(['jenjang']);
+    const jenjang = normalizeLembagaJenjang(jenjangRaw);
+    const kecamatanNama = findVal(['kecamatan', 'kec']);
+    const desa = findVal(['desa', 'kelurahan']) || '-';
+    const alamat = findVal(['alamat']) || '-';
+    const statusRaw = findVal(['status']).toLowerCase();
+    const status: StatusLembaga = statusRaw.includes('negeri') ? 'Negeri' : 'Swasta';
+    const kontak = findVal(['kontak', 'telepon', 'whatsapp', 'wa', 'hp']);
+
+    if (!nama) {
+      errors.push('Nama lembaga wajib diisi');
+    }
+    if (!kecamatanNama) {
+      errors.push('Nama kecamatan wajib diisi');
+    }
+    if (npsnRaw && cleanNpsn.length < 6) {
+      warnings.push(`Format NPSN "${npsnRaw}" pendek, tetap diproses`);
+    }
+
+    const key = cleanNpsn
+      ? `NPSN:${cleanNpsn}`
+      : `NAME_KEC:${nama.toLowerCase().trim()}::${kecamatanNama.toLowerCase().replace(/^kec\.?\s*/i, '').trim()}`;
+    if (nama && kecamatanNama) {
+      if (seenKeys.has(key)) {
+        warnings.push(
+          `Duplikat dengan baris ${seenKeys.get(key)} dalam file (otomatis dilewati)`
+        );
+      } else {
+        seenKeys.set(key, rowNumber);
+      }
+    }
+
+    parsedRows.push({
+      rowNumber,
+      nama,
+      npsn: cleanNpsn,
+      jenjang,
+      kecamatan_nama: kecamatanNama,
+      desa,
+      alamat,
+      status,
+      kontak,
+      isValid: errors.length === 0,
+      errors,
+      warnings,
+    });
+  });
+
+  return {
+    rows: parsedRows,
+    totalRows: parsedRows.length,
+    validRowsCount: parsedRows.filter((r) => r.isValid).length,
+    invalidRowsCount: parsedRows.filter((r) => !r.isValid).length,
+  };
+}
+
+export function generateLembagaErrorReport(
+  failedRows: ParsedLembagaExcelRow[]
+): Uint8Array {
+  const wb = XLSX.utils.book_new();
+  const reportData = [
+    ['Baris Excel', 'Nama Lembaga', 'NPSN', 'Jenjang', 'Kecamatan', 'Pesan Error'],
+    ...failedRows.map((r) => [
+      r.rowNumber,
+      r.nama,
+      r.npsn,
+      r.jenjang,
+      r.kecamatan_nama,
+      r.errors.join('; '),
+    ]),
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(reportData);
+  ws['!cols'] = [
+    { wch: 12 },
+    { wch: 30 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 45 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Laporan Error Lembaga');
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+}
+
+/**
+ * Template, Parser & Laporan Error Excel Kecamatan
+ */
+export function generateKecamatanTemplate(): Uint8Array {
+  const wb = XLSX.utils.book_new();
+  const templateData = [
+    ['Nama Kecamatan'],
+    ['Ampel'],
+    ['Boyolali'],
+    ['Selo'],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(templateData);
+  ws['!cols'] = [{ wch: 28 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Template Kecamatan');
+
+  const instructionData = [
+    ['PETUNJUK PENGISIAN DATA KECAMATAN'],
+    ['1. Kolom Nama Kecamatan: WAJIB diisi (contoh: Boyolali, Selo, Musuk).'],
+    ['2. Kecamatan yang sudah terdaftar di sistem akan otomatis dilewati tanpa memblokir proses impor.'],
+  ];
+  const wsPetunjuk = XLSX.utils.aoa_to_sheet(instructionData);
+  wsPetunjuk['!cols'] = [{ wch: 80 }];
+  XLSX.utils.book_append_sheet(wb, wsPetunjuk, 'Petunjuk Pengisian');
+
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+}
+
+export function parseAndValidateKecamatanExcel(buffer: ArrayBuffer): {
+  rows: ParsedKecamatanExcelRow[];
+  totalRows: number;
+  validRowsCount: number;
+  invalidRowsCount: number;
+} {
+  const wb = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = wb.SheetNames[0];
+  const ws = wb.Sheets[firstSheetName];
+  const rawRows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, {
+    defval: '',
+  });
+
+  const parsedRows: ParsedKecamatanExcelRow[] = [];
+  const seenKeys = new Map<string, number>();
+
+  rawRows.forEach((row, idx) => {
+    const rowNumber = idx + 2;
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    let rawNama = '';
+    for (const k of Object.keys(row)) {
+      const cleanK = k.toLowerCase().trim();
+      if (cleanK.includes('kecamatan') || cleanK.includes('nama')) {
+        rawNama = String(row[k] ?? '').trim();
+        break;
+      }
+    }
+
+    const cleanNama = rawNama
+      .replace(/^kecamatan\s+/i, '')
+      .replace(/^kec\.?\s+/i, '')
+      .trim();
+
+    if (!cleanNama) {
+      errors.push('Nama kecamatan wajib diisi');
+    }
+
+    const slug = cleanNama.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (slug) {
+      if (seenKeys.has(slug)) {
+        warnings.push(
+          `Duplikat dengan baris ${seenKeys.get(slug)} dalam file (otomatis dilewati)`
+        );
+      } else {
+        seenKeys.set(slug, rowNumber);
+      }
+    }
+
+    parsedRows.push({
+      rowNumber,
+      nama: cleanNama,
+      isValid: errors.length === 0,
+      errors,
+      warnings,
+    });
+  });
+
+  return {
+    rows: parsedRows,
+    totalRows: parsedRows.length,
+    validRowsCount: parsedRows.filter((r) => r.isValid).length,
+    invalidRowsCount: parsedRows.filter((r) => !r.isValid).length,
+  };
+}
+
+export function generateKecamatanErrorReport(
+  failedRows: ParsedKecamatanExcelRow[]
+): Uint8Array {
+  const wb = XLSX.utils.book_new();
+  const reportData = [
+    ['Baris Excel', 'Nama Kecamatan', 'Pesan Error'],
+    ...failedRows.map((r) => [r.rowNumber, r.nama, r.errors.join('; ')]),
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(reportData);
+  ws['!cols'] = [{ wch: 12 }, { wch: 28 }, { wch: 45 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Laporan Error Kecamatan');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 }

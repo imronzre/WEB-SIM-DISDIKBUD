@@ -17,12 +17,15 @@ import {
   Printer,
   Plus,
   Pencil,
+  UploadCloud,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge, JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { LembagaImportModal } from '@/components/lembaga/LembagaImportModal';
+import { ImportResultModal } from '@/components/ui/ImportResultModal';
 import { AppDataStore } from '@/lib/store';
 import {
   Lembaga,
@@ -30,6 +33,7 @@ import {
   Kecamatan,
   Jenjang,
   StatusLembaga,
+  BulkImportResult,
   normalizeRole,
 } from '@/lib/types';
 
@@ -99,6 +103,9 @@ export default function DashboardPage() {
 
   // Modal Tambah / Edit Lembaga langsung di Dashboard
   const [isLembagaModalOpen, setIsLembagaModalOpen] = useState(false);
+  const [isLembagaImportOpen, setIsLembagaImportOpen] = useState(false);
+  const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
+  const [isImportResultOpen, setIsImportResultOpen] = useState(false);
   const [editingLembaga, setEditingLembaga] = useState<Lembaga | null>(null);
   const [isSavingLembaga, setIsSavingLembaga] = useState(false);
   const [formNama, setFormNama] = useState('');
@@ -1007,16 +1014,28 @@ export default function DashboardPage() {
                       Ekspor Excel
                     </Button>
                     {isAdminDinas && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={handleOpenAddLembaga}
-                        className="no-print"
-                        leftIcon={<Plus className="w-3.5 h-3.5" />}
-                      >
-                        Tambah Lembaga
-                      </Button>
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setIsLembagaImportOpen(true)}
+                          className="no-print"
+                          leftIcon={<UploadCloud className="w-3.5 h-3.5" />}
+                        >
+                          Unggah Lembaga
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={handleOpenAddLembaga}
+                          className="no-print"
+                          leftIcon={<Plus className="w-3.5 h-3.5" />}
+                        >
+                          Tambah Lembaga
+                        </Button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1447,6 +1466,26 @@ export default function DashboardPage() {
           </div>
         </form>
       </Modal>
+
+      <LembagaImportModal
+        isOpen={isLembagaImportOpen}
+        onClose={() => setIsLembagaImportOpen(false)}
+        existingLembagaList={scopedLembaga}
+        currentUser={currentUser}
+        onImported={async (res) => {
+          await applyScopedDashboardData();
+          setImportResult(res);
+          setIsImportResultOpen(true);
+        }}
+      />
+
+      <ImportResultModal
+        isOpen={isImportResultOpen}
+        onClose={() => setIsImportResultOpen(false)}
+        title="Hasil Impor Data Lembaga"
+        entityLabel="lembaga"
+        result={importResult}
+      />
     </AppLayout>
   );
 }
