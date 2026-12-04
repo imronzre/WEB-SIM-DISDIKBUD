@@ -529,8 +529,8 @@ export default function AppLayout({
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col min-w-0 pt-20 md:pt-10">
-        <div className="p-4 md:p-8 max-w-7xl w-full mx-auto">
+      <main className="flex-1 flex flex-col min-w-0 pt-20 md:pt-10 print:pt-0">
+        <div className="p-4 md:p-8 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
           {/* Breadcrumbs */}
           {breadcrumbs && breadcrumbs.length > 0 && !isUnauthorizedPage && (
             <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-4 no-print">

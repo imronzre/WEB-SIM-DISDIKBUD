@@ -19,6 +19,10 @@ import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import {
+  TablePaginationControls,
+  TableRowLimitBar,
+} from '@/components/ui/TablePaginationControls';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
 import { UserProfile, Kecamatan, Lembaga, Jenjang, normalizeRole } from '@/lib/types';
@@ -185,10 +189,12 @@ export default function PenggunaPage() {
   const [kecamatanList, setKecamatanList] = useState<Kecamatan[]>([]);
   const [lembagaList, setLembagaList] = useState<Lembaga[]>([]);
 
-  // Filter
+  // Filter & Pagination
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [passwordFilter, setPasswordFilter] = useState<string>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(25);
 
   // Modal, Loading & Notifikasi
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -365,6 +371,10 @@ export default function PenggunaPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, roleFilter, passwordFilter]);
 
   if (!currentUser) return null;
 
@@ -752,6 +762,13 @@ export default function PenggunaPage() {
     return true;
   });
 
+  const totalPages = Math.ceil(filteredUsers.length / itemsPerPage) || 1;
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedUsers = filteredUsers.slice(
+    (safePage - 1) * itemsPerPage,
+    safePage * itemsPerPage
+  );
+
   return (
     <AppLayout
       title="Manajemen Akun"
@@ -838,6 +855,17 @@ export default function PenggunaPage() {
 
       {/* Tabel Akun */}
       <Card>
+        <TableRowLimitBar
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filteredUsers.length}
+          itemsPerPage={itemsPerPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="akun"
+        />
         <CardContent className="p-0 overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -858,7 +886,7 @@ export default function PenggunaPage() {
                   </td>
                 </tr>
               ) : (
-                filteredUsers.map((u) => {
+                paginatedUsers.map((u) => {
                   const uRole = normalizeRole(u.role);
                   const isDefaultPass = (u.password_status || 'default') === 'default';
                   const linkedLem = u.lembaga_id ? lembagaById.get(String(u.lembaga_id)) : undefined;
@@ -969,6 +997,19 @@ export default function PenggunaPage() {
             </tbody>
           </table>
         </CardContent>
+
+        <TablePaginationControls
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filteredUsers.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="akun"
+        />
       </Card>
 
       {/* Modal Buat Akun */}

@@ -22,6 +22,10 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { ImportResultModal } from '@/components/ui/ImportResultModal';
+import {
+  TablePaginationControls,
+  TableRowLimitBar,
+} from '@/components/ui/TablePaginationControls';
 import { AppDataStore } from '@/lib/store';
 import {
   Kecamatan,
@@ -50,6 +54,8 @@ export default function KecamatanPage() {
     (Kecamatan & { total_lembaga: number; total_siswa: number })[]
   >([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(22);
 
   // Modal Unggah Excel Kecamatan
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -116,6 +122,13 @@ export default function KecamatanPage() {
 
   const filtered = kecamatanList.filter((k) =>
     k.nama.toLowerCase().includes(searchQuery.toLowerCase().trim())
+  );
+
+  const totalPages = Math.ceil(filtered.length / itemsPerPage) || 1;
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedKecamatan = filtered.slice(
+    (safePage - 1) * itemsPerPage,
+    safePage * itemsPerPage
   );
 
   const existingSlugs = new Set(
@@ -232,15 +245,6 @@ export default function KecamatanPage() {
       subtitle="Daftar wilayah administrasi kecamatan di Kabupaten Boyolali"
       breadcrumbs={[{ label: 'Kecamatan' }]}
     >
-      <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
-        <h2 className="text-lg font-bold uppercase">
-          REKAP DATA KECAMATAN PAUDNI KAB. BOYOLALI
-        </h2>
-        <p className="text-xs text-slate-600">
-          Dicetak oleh: {currentUser.nama} • Total: {filtered.length} Kecamatan
-        </p>
-      </div>
-
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
         <div>
           <span className="text-xs font-semibold text-slate-500">
@@ -255,7 +259,10 @@ export default function KecamatanPage() {
               type="text"
               placeholder="Cari kecamatan..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               className="w-full pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:ring-1 focus:ring-blue-600 outline-none"
             />
           </div>
@@ -301,13 +308,28 @@ export default function KecamatanPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-        {filtered.map((kec, idx) => (
+      <Card className="mb-4 overflow-hidden no-print">
+        <TableRowLimitBar
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filtered.length}
+          itemsPerPage={itemsPerPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="kecamatan"
+          className="border-b-0"
+        />
+      </Card>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 print:hidden">
+        {paginatedKecamatan.map((kec, idx) => (
           <Card key={kec.id} className="hover:border-blue-300 transition-colors">
             <CardContent className="p-5">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[10px] font-bold text-slate-400">
-                  #{String(idx + 1).padStart(2, '0')}
+                  #{String((safePage - 1) * itemsPerPage + idx + 1).padStart(2, '0')}
                 </span>
                 <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
                   <MapPin className="w-4 h-4" />
@@ -347,6 +369,58 @@ export default function KecamatanPage() {
             </CardContent>
           </Card>
         ))}
+      </div>
+
+      <Card className="mt-6 overflow-hidden no-print">
+        <TablePaginationControls
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filtered.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="kecamatan"
+        />
+      </Card>
+
+      {/* Tabel Khusus Cetak PDF (Menampilkan seluruh data terfilter tanpa kartu/tombol) */}
+      <div className="hidden print:block">
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="bg-slate-100 font-bold">
+              <th className="py-2 px-2 text-center w-10">No</th>
+              <th className="py-2 px-3">Kecamatan</th>
+              <th className="py-2 px-3 text-center">Jumlah Lembaga</th>
+              <th className="py-2 px-3 text-center">Jumlah Siswa</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((kec, idx) => (
+              <tr key={`print-kec-${kec.id}`}>
+                <td className="py-1.5 px-2 text-center">{idx + 1}</td>
+                <td className="py-1.5 px-3 font-semibold">Kec. {kec.nama || '-'}</td>
+                <td className="py-1.5 px-3 text-center">{Number(kec.total_lembaga ?? 0)}</td>
+                <td className="py-1.5 px-3 text-center">{Number(kec.total_siswa ?? 0)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="bg-slate-200 font-bold">
+              <td colSpan={2} className="py-2 px-3">
+                Total Keseluruhan ({filtered.length} Kecamatan)
+              </td>
+              <td className="py-2 px-3 text-center">
+                {filtered.reduce((sum, k) => sum + Number(k.total_lembaga ?? 0), 0)}
+              </td>
+              <td className="py-2 px-3 text-center">
+                {filtered.reduce((sum, k) => sum + Number(k.total_siswa ?? 0), 0)}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
 
       {/* Modal Unggah Excel Kecamatan */}

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import {
@@ -26,6 +27,10 @@ import { Badge, JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { LembagaImportModal } from '@/components/lembaga/LembagaImportModal';
 import { ImportResultModal } from '@/components/ui/ImportResultModal';
+import {
+  TablePaginationControls,
+  TableRowLimitBar,
+} from '@/components/ui/TablePaginationControls';
 import { AppDataStore } from '@/lib/store';
 import {
   Lembaga,
@@ -105,6 +110,18 @@ export default function DashboardPage() {
   const [lembagaSearch, setLembagaSearch] = useState<string>('');
   const [lembagaJenjang, setLembagaJenjang] =
     useState<LembagaJenjangFilter>('all');
+  const [lembagaPage, setLembagaPage] = useState<number>(1);
+  const [lembagaItemsPerPage, setLembagaItemsPerPage] = useState<number>(10);
+  const [rekapPage, setRekapPage] = useState<number>(1);
+  const [rekapItemsPerPage, setRekapItemsPerPage] = useState<number>(22);
+  const [printSection, setPrintSection] = useState<'rekap' | 'lembaga' | 'distribusi'>('rekap');
+
+  const handlePrintSection = (section: 'rekap' | 'lembaga' | 'distribusi') => {
+    flushSync(() => {
+      setPrintSection(section);
+    });
+    window.print();
+  };
 
   // Modal Tambah / Edit / Hapus Lembaga langsung di Dashboard
   const [isLembagaModalOpen, setIsLembagaModalOpen] = useState(false);
@@ -295,6 +312,13 @@ export default function DashboardPage() {
     });
   }, [scopedLembaga, isAdminDinas, focusedKec, lembagaJenjang, lembagaSearch]);
 
+  const lembagaTotalPages = Math.ceil(filteredLembaga.length / lembagaItemsPerPage) || 1;
+  const safeLembagaPage = Math.min(lembagaPage, lembagaTotalPages);
+  const paginatedLembaga = filteredLembaga.slice(
+    (safeLembagaPage - 1) * lembagaItemsPerPage,
+    safeLembagaPage * lembagaItemsPerPage
+  );
+
   const kecamatanRecapRows: KecamatanRecapRow[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
@@ -364,6 +388,24 @@ export default function DashboardPage() {
       }
     );
   }, [kecamatanRecapRows]);
+
+  const rekapTotalPages = Math.max(
+    1,
+    Math.ceil(kecamatanRecapRows.length / Math.max(1, rekapItemsPerPage))
+  );
+  const safeRekapPage = Math.min(rekapPage, rekapTotalPages);
+  const paginatedRekapRows = kecamatanRecapRows.slice(
+    (safeRekapPage - 1) * rekapItemsPerPage,
+    safeRekapPage * rekapItemsPerPage
+  );
+
+  useEffect(() => {
+    setRekapPage(1);
+  }, [searchQuery, selectedJenjang, focusedKec]);
+
+  useEffect(() => {
+    setLembagaPage(1);
+  }, [lembagaSearch, lembagaJenjang, focusedKec]);
 
   if (!currentUser) return null;
 
@@ -569,7 +611,7 @@ export default function DashboardPage() {
       }
     >
       {/* Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6 no-print">
         <Card className="border-blue-100 bg-gradient-to-br from-white to-blue-50/40">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
@@ -654,25 +696,29 @@ export default function DashboardPage() {
 
       {/* Main Content (Full-Width Compact Layout) */}
       <div className="space-y-6">
-          <Card className="overflow-hidden">
-            <div className="p-5 border-b border-slate-100 space-y-3.5">
+          <Card
+            className={`overflow-hidden print:border-none print:shadow-none ${
+              printSection === 'rekap' ? '' : 'print:hidden'
+            }`}
+          >
+            <div className="p-5 border-b border-slate-100 space-y-3.5 no-print">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div>
                   <h3 className="text-base font-bold text-slate-900 leading-snug">
                     {role === 'operator_sekolah'
-                      ? 'Rekapitulasi Kecamatan Lembaga Anda'
+                      ? '1. Rekapitulasi Kecamatan Lembaga Anda'
                       : role === 'admin_kecamatan'
-                        ? `Rekapitulasi Kecamatan ${currentUser.kecamatan_nama || ''}`
-                        : 'Rekapitulasi per Kecamatan'}
+                        ? `1. Rekapitulasi Kecamatan ${currentUser.kecamatan_nama || ''}`
+                        : '1. Rekapitulasi Data Lembaga & Siswa per Kecamatan'}
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed no-print">
                     {isAdminDinas
                       ? 'Klik jumlah lembaga untuk daftar sekolah, atau klik jumlah siswa per jenjang untuk rincian siswa'
                       : 'Menampilkan data rekapitulasi khusus sekolah/wilayah yang diampu akun ini'}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap no-print">
                   {hasActiveFilter && (
                     <button
                       type="button"
@@ -700,7 +746,7 @@ export default function DashboardPage() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => window.print()}
+                    onClick={() => handlePrintSection('rekap')}
                     className="no-print"
                     leftIcon={<Printer className="w-3.5 h-3.5" />}
                   >
@@ -709,7 +755,7 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 no-print">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                   <input
@@ -741,6 +787,18 @@ export default function DashboardPage() {
               </div>
             </div>
 
+            <TableRowLimitBar
+              currentPage={safeRekapPage}
+              totalPages={rekapTotalPages}
+              totalItems={kecamatanRecapRows.length}
+              itemsPerPage={rekapItemsPerPage}
+              onItemsPerPageChange={(next) => {
+                setRekapItemsPerPage(next);
+                setRekapPage(1);
+              }}
+              itemLabel="kecamatan"
+            />
+
             <CardContent className="p-0 overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -767,7 +825,7 @@ export default function DashboardPage() {
                       colSpan={4}
                       className="py-2 px-3 border-b border-r border-slate-200 text-center bg-blue-50/60 text-blue-900"
                     >
-                      Jumlah Siswa
+                      Jumlah Siswa Per Jenjang
                     </th>
                     <th
                       rowSpan={2}
@@ -778,13 +836,13 @@ export default function DashboardPage() {
                   </tr>
                   <tr className="bg-blue-50/30 border-b border-slate-200 text-slate-700 font-semibold">
                     <th className="py-2 px-3 border-r border-slate-200 text-center">
-                      KB
+                      KB / PAUD
                     </th>
                     <th className="py-2 px-3 border-r border-slate-200 text-center">
                       TK
                     </th>
                     <th className="py-2 px-3 border-r border-slate-200 text-center">
-                      SPS
+                      SPS / Posyandu
                     </th>
                     <th className="py-2 px-3 border-r border-slate-200 text-center">
                       TPA
@@ -802,188 +860,231 @@ export default function DashboardPage() {
                       </td>
                     </tr>
                   ) : (
-                    kecamatanRecapRows.map((row, idx) => (
-                      <tr
-                        key={row.kecamatanId}
-                        className="hover:bg-slate-50/90 transition"
-                      >
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-center text-slate-500">
-                          {idx + 1}
-                        </td>
-                        <td className="py-2.5 px-4 border-r border-slate-100 font-semibold text-slate-800">
-                          {row.kecamatanNama}
-                        </td>
+                    <>
+                      {paginatedRekapRows.map((row, idx) => (
+                        <tr
+                          key={row.kecamatanId}
+                          className="hover:bg-slate-50/90 transition print:hidden"
+                        >
+                          <td className="py-2.5 px-3 border-r border-slate-100 text-center text-slate-500">
+                            {(safeRekapPage - 1) * rekapItemsPerPage + idx + 1}
+                          </td>
+                          <td className="py-2.5 px-4 border-r border-slate-100 font-semibold text-slate-800">
+                            {row.kecamatanNama || '-'}
+                          </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-center">
-                          {row.jumlahLembaga > 0 ? (
-                            isAdminDinas ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleFocusKecamatanLembaga(row.kecamatanId)
-                                }
-                                title={`Lihat ${row.jumlahLembaga} lembaga di Kec. ${row.kecamatanNama}`}
-                                className="inline-flex items-center justify-center min-w-[2rem] px-2 py-0.5 rounded-md font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 hover:underline transition"
-                              >
-                                {row.jumlahLembaga}
-                              </button>
+                          <td className="py-2.5 px-3 border-r border-slate-100 text-center">
+                            {row.jumlahLembaga > 0 ? (
+                              isAdminDinas ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleFocusKecamatanLembaga(row.kecamatanId)
+                                  }
+                                  title={`Lihat ${row.jumlahLembaga} lembaga di Kec. ${row.kecamatanNama}`}
+                                  className="inline-flex items-center justify-center min-w-[2rem] px-2 py-0.5 rounded-md font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 hover:underline transition"
+                                >
+                                  {row.jumlahLembaga}
+                                </button>
+                              ) : (
+                                <span className="font-semibold text-slate-700">
+                                  {row.jumlahLembaga}
+                                </span>
+                              )
                             ) : (
-                              <span className="font-semibold text-slate-700">
-                                {row.jumlahLembaga}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-slate-400">0</span>
-                          )}
-                        </td>
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-center">
-                          {row.siswaKB > 0 ? (
-                            isAdminDinas ? (
-                              <Link
-                                href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=KB`}
-                                title={`Lihat data siswa KB di Kec. ${row.kecamatanNama}`}
-                                className="font-semibold text-purple-700 hover:underline"
-                              >
-                                {row.siswaKB.toLocaleString('id-ID')}
-                              </Link>
+                          <td className="py-2.5 px-3 border-r border-slate-100 text-center">
+                            {row.siswaKB > 0 ? (
+                              isAdminDinas ? (
+                                <Link
+                                  href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=KB`}
+                                  title={`Lihat data siswa KB di Kec. ${row.kecamatanNama}`}
+                                  className="font-semibold text-purple-700 hover:underline"
+                                >
+                                  {row.siswaKB.toLocaleString('id-ID')}
+                                </Link>
+                              ) : (
+                                <span className="font-semibold text-purple-700">
+                                  {row.siswaKB.toLocaleString('id-ID')}
+                                </span>
+                              )
                             ) : (
-                              <span className="font-semibold text-purple-700">
-                                {row.siswaKB.toLocaleString('id-ID')}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-slate-400">0</span>
-                          )}
-                        </td>
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-center">
-                          {row.siswaTK > 0 ? (
-                            isAdminDinas ? (
-                              <Link
-                                href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=TK`}
-                                title={`Lihat data siswa TK di Kec. ${row.kecamatanNama}`}
-                                className="font-semibold text-blue-700 hover:underline"
-                              >
-                                {row.siswaTK.toLocaleString('id-ID')}
-                              </Link>
+                          <td className="py-2.5 px-3 border-r border-slate-100 text-center">
+                            {row.siswaTK > 0 ? (
+                              isAdminDinas ? (
+                                <Link
+                                  href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=TK`}
+                                  title={`Lihat data siswa TK di Kec. ${row.kecamatanNama}`}
+                                  className="font-semibold text-blue-700 hover:underline"
+                                >
+                                  {row.siswaTK.toLocaleString('id-ID')}
+                                </Link>
+                              ) : (
+                                <span className="font-semibold text-blue-700">
+                                  {row.siswaTK.toLocaleString('id-ID')}
+                                </span>
+                              )
                             ) : (
-                              <span className="font-semibold text-blue-700">
-                                {row.siswaTK.toLocaleString('id-ID')}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-slate-400">0</span>
-                          )}
-                        </td>
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-center">
-                          {row.siswaSPS > 0 ? (
-                            isAdminDinas ? (
-                              <Link
-                                href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=SPS`}
-                                title={`Lihat data siswa SPS di Kec. ${row.kecamatanNama}`}
-                                className="font-semibold text-amber-700 hover:underline"
-                              >
-                                {row.siswaSPS.toLocaleString('id-ID')}
-                              </Link>
+                          <td className="py-2.5 px-3 border-r border-slate-100 text-center">
+                            {row.siswaSPS > 0 ? (
+                              isAdminDinas ? (
+                                <Link
+                                  href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=SPS`}
+                                  title={`Lihat data siswa SPS di Kec. ${row.kecamatanNama}`}
+                                  className="font-semibold text-amber-700 hover:underline"
+                                >
+                                  {row.siswaSPS.toLocaleString('id-ID')}
+                                </Link>
+                              ) : (
+                                <span className="font-semibold text-amber-700">
+                                  {row.siswaSPS.toLocaleString('id-ID')}
+                                </span>
+                              )
                             ) : (
-                              <span className="font-semibold text-amber-700">
-                                {row.siswaSPS.toLocaleString('id-ID')}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-slate-400">0</span>
-                          )}
-                        </td>
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-center">
-                          {row.siswaTPA > 0 ? (
-                            isAdminDinas ? (
-                              <Link
-                                href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=TPA`}
-                                title={`Lihat data siswa TPA di Kec. ${row.kecamatanNama}`}
-                                className="font-semibold text-emerald-700 hover:underline"
-                              >
-                                {row.siswaTPA.toLocaleString('id-ID')}
-                              </Link>
+                          <td className="py-2.5 px-3 border-r border-slate-100 text-center">
+                            {row.siswaTPA > 0 ? (
+                              isAdminDinas ? (
+                                <Link
+                                  href={`/siswa?kecamatan_id=${row.kecamatanId}&jenjang=TPA`}
+                                  title={`Lihat data siswa TPA di Kec. ${row.kecamatanNama}`}
+                                  className="font-semibold text-emerald-700 hover:underline"
+                                >
+                                  {row.siswaTPA.toLocaleString('id-ID')}
+                                </Link>
+                              ) : (
+                                <span className="font-semibold text-emerald-700">
+                                  {row.siswaTPA.toLocaleString('id-ID')}
+                                </span>
+                              )
                             ) : (
-                              <span className="font-semibold text-emerald-700">
-                                {row.siswaTPA.toLocaleString('id-ID')}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-slate-400">0</span>
-                          )}
-                        </td>
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
 
-                        <td className="py-2.5 px-3 text-center font-bold text-slate-900 bg-slate-50/50">
-                          {row.totalSiswa > 0 ? (
-                            isAdminDinas ? (
-                              <Link
-                                href={`/siswa?kecamatan_id=${row.kecamatanId}`}
-                                className="hover:text-blue-700 hover:underline"
-                              >
-                                {row.totalSiswa.toLocaleString('id-ID')}
-                              </Link>
+                          <td className="py-2.5 px-3 text-center font-bold text-slate-900 bg-slate-50/50">
+                            {row.totalSiswa > 0 ? (
+                              isAdminDinas ? (
+                                <Link
+                                  href={`/siswa?kecamatan_id=${row.kecamatanId}`}
+                                  className="hover:text-blue-700 hover:underline"
+                                >
+                                  {row.totalSiswa.toLocaleString('id-ID')}
+                                </Link>
+                              ) : (
+                                <span>{row.totalSiswa.toLocaleString('id-ID')}</span>
+                              )
                             ) : (
-                              <span>{row.totalSiswa.toLocaleString('id-ID')}</span>
-                            )
-                          ) : (
-                            <span className="text-slate-400 font-normal">0</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
+                              <span className="text-slate-400 font-normal">0</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+
+                      {kecamatanRecapRows.map((row, idx) => (
+                        <tr key={`print-rekap-${row.kecamatanId}`} className="hidden print:table-row">
+                          <td className="py-1.5 px-2 text-center">{idx + 1}</td>
+                          <td className="py-1.5 px-3 font-semibold">{row.kecamatanNama || '-'}</td>
+                          <td className="py-1.5 px-2 text-center font-bold">
+                            {row.jumlahLembaga.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            {row.siswaKB.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            {row.siswaTK.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            {row.siswaSPS.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-1.5 px-2 text-center">
+                            {row.siswaTPA.toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-1.5 px-2 text-center font-bold">
+                            {row.totalSiswa.toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      ))}
+                    </>
                   )}
                 </tbody>
                 <tfoot>
-                  <tr className="bg-slate-900 text-white font-bold">
+                  <tr className="bg-slate-900 text-white font-bold print:bg-slate-200 print:text-slate-900">
                     <td
                       colSpan={2}
-                      className="py-3 px-4 border-r border-slate-700"
+                      className="py-3 px-4 border-r border-slate-700 print:border-slate-400"
                     >
                       Total Keseluruhan
                     </td>
-                    <td className="py-3 px-3 border-r border-slate-700 text-center">
+                    <td className="py-3 px-3 border-r border-slate-700 print:border-slate-400 text-center">
                       {recapTotals.jumlahLembaga.toLocaleString('id-ID')}
                     </td>
-                    <td className="py-3 px-3 border-r border-slate-700 text-center">
+                    <td className="py-3 px-3 border-r border-slate-700 print:border-slate-400 text-center">
                       {recapTotals.siswaKB.toLocaleString('id-ID')}
                     </td>
-                    <td className="py-3 px-3 border-r border-slate-700 text-center">
+                    <td className="py-3 px-3 border-r border-slate-700 print:border-slate-400 text-center">
                       {recapTotals.siswaTK.toLocaleString('id-ID')}
                     </td>
-                    <td className="py-3 px-3 border-r border-slate-700 text-center">
+                    <td className="py-3 px-3 border-r border-slate-700 print:border-slate-400 text-center">
                       {recapTotals.siswaSPS.toLocaleString('id-ID')}
                     </td>
-                    <td className="py-3 px-3 border-r border-slate-700 text-center">
+                    <td className="py-3 px-3 border-r border-slate-700 print:border-slate-400 text-center">
                       {recapTotals.siswaTPA.toLocaleString('id-ID')}
                     </td>
-                    <td className="py-3 px-3 text-center bg-blue-900">
+                    <td className="py-3 px-3 text-center bg-blue-900 print:bg-slate-300 print:text-slate-900">
                       {recapTotals.totalSiswa.toLocaleString('id-ID')}
                     </td>
                   </tr>
                 </tfoot>
               </table>
             </CardContent>
+
+            <TablePaginationControls
+              currentPage={safeRekapPage}
+              totalPages={rekapTotalPages}
+              totalItems={kecamatanRecapRows.length}
+              itemsPerPage={rekapItemsPerPage}
+              onPageChange={setRekapPage}
+              onItemsPerPageChange={(next) => {
+                setRekapItemsPerPage(next);
+                setRekapPage(1);
+              }}
+              itemLabel="kecamatan"
+            />
           </Card>
 
-          <div ref={lembagaSectionRef}>
-            <Card className="overflow-hidden">
-              <div className="p-5 border-b border-slate-100 space-y-3.5">
+          <div
+            ref={lembagaSectionRef}
+            className={printSection === 'lembaga' ? '' : 'print:hidden'}
+          >
+            <Card className="overflow-hidden print:border-none print:shadow-none">
+              <div className="p-5 border-b border-slate-100 space-y-3.5 no-print">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                   <div className="flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
+                    <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5 no-print">
                       <Building2 className="w-4 h-4" />
                     </div>
                     <div>
                       <h3 className="text-base font-bold text-slate-900">
                         {role === 'operator_sekolah'
-                          ? 'Lembaga yang Anda Ampu'
-                          : 'Rincian Lembaga / Sekolah'}
+                          ? '2. Data Lembaga yang Anda Ampu'
+                          : '2. Rincian Lembaga / Sekolah'}
                       </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-xs text-slate-500 mt-0.5 no-print">
                         {role === 'operator_sekolah'
                           ? 'Hanya menampilkan lembaga yang diampu akun Anda untuk dikelola datanya'
                           : 'Cari atau filter lembaga lalu klik jumlah siswa / "Lihat Siswa" untuk membuka data peserta didik'}
@@ -991,7 +1092,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap no-print">
                     {role !== 'operator_sekolah' && hasLembagaFilter && (
                       <button
                         type="button"
@@ -1015,6 +1116,16 @@ export default function DashboardPage() {
                     >
                       Ekspor Excel
                     </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handlePrintSection('lembaga')}
+                      className="no-print"
+                      leftIcon={<Printer className="w-3.5 h-3.5" />}
+                    >
+                      Cetak PDF
+                    </Button>
                     {isAdminDinas && (
                       <Button
                         type="button"
@@ -1031,7 +1142,7 @@ export default function DashboardPage() {
                 </div>
 
                 {role !== 'operator_sekolah' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 no-print">
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                       <input
@@ -1085,7 +1196,7 @@ export default function DashboardPage() {
                 )}
 
                 {role !== 'operator_sekolah' && (
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 no-print">
                     <span>
                       Menampilkan <strong className="text-slate-700">{filteredLembaga.length}</strong> dari{' '}
                       <strong className="text-slate-700">{scopedLembaga.length}</strong> lembaga
@@ -1100,22 +1211,38 @@ export default function DashboardPage() {
                 )}
               </div>
 
+              <TableRowLimitBar
+                currentPage={safeLembagaPage}
+                totalPages={lembagaTotalPages}
+                totalItems={filteredLembaga.length}
+                itemsPerPage={lembagaItemsPerPage}
+                onItemsPerPageChange={(next) => {
+                  setLembagaItemsPerPage(next);
+                  setLembagaPage(1);
+                }}
+                itemLabel="lembaga"
+              />
+
               <CardContent className="p-0 overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                      <th className="py-3 px-4">Nama Lembaga</th>
+                      <th className="py-3 px-3 w-11 text-center hidden print:table-cell">No</th>
+                      <th className="py-3 px-4 print:hidden">Nama Lembaga (NPSN &amp; Desa)</th>
+                      <th className="py-2 px-2 hidden print:table-cell">Nama Lembaga</th>
+                      <th className="py-2 px-2 hidden print:table-cell">NPSN</th>
+                      <th className="py-2 px-2 hidden print:table-cell">Desa</th>
                       <th className="py-3 px-4">Jenjang</th>
                       <th className="py-3 px-4">Kecamatan</th>
                       <th className="py-3 px-4 text-center">Jml Siswa</th>
-                      <th className="py-3 px-4 text-right">Aksi</th>
+                      <th className="py-3 px-4 text-right no-print">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredLembaga.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={5}
+                          colSpan={7}
                           className="text-center py-8 text-slate-400"
                         >
                           <p>
@@ -1136,86 +1263,132 @@ export default function DashboardPage() {
                         </td>
                       </tr>
                     ) : (
-                      filteredLembaga.map((lem) => (
-                        <tr
-                          key={lem.id}
-                          className="hover:bg-slate-50/80 transition"
-                        >
-                          <td className="py-3 px-4">
-                            <Link
-                              href={`/siswa?lembaga_id=${lem.id}`}
-                              className="font-semibold text-slate-900 hover:text-blue-700 hover:underline"
-                            >
-                              {lem.nama}
-                            </Link>
-                            <p className="text-[11px] text-slate-500">
-                              NPSN: {lem.npsn || '-'} • Desa {lem.desa}
-                            </p>
-                          </td>
-                          <td className="py-3 px-4">
-                            <JenjangBadge jenjang={lem.jenjang} />
-                          </td>
-                          <td className="py-3 px-4 text-slate-600">
-                            {lem.kecamatan_nama}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <Link
-                              href={`/siswa?lembaga_id=${lem.id}`}
-                              title={`Buka data siswa ${lem.nama}`}
-                              className="inline-flex items-center justify-center min-w-[2rem] px-2 py-0.5 rounded-md font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 hover:underline transition"
-                            >
-                              {lem.total_siswa ?? 0}
-                            </Link>
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-3">
-                              {(isAdminDinas ||
-                                (role === 'operator_sekolah' &&
-                                  String(currentUser.lembaga_id || '') === String(lem.id))) && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenEditLembaga(lem)}
-                                  className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 font-semibold text-xs hover:underline no-print"
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                  {role === 'operator_sekolah' ? 'Profil Lembaga' : 'Edit'}
-                                </button>
-                              )}
-                              {isAdminDinas && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDeleteLembagaError('');
-                                    setDeleteLembagaTarget(lem);
-                                  }}
-                                  className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-800 font-semibold text-xs hover:underline no-print"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  Hapus
-                                </button>
-                              )}
+                      <>
+                        {paginatedLembaga.map((lem) => (
+                          <tr
+                            key={lem.id}
+                            className="hover:bg-slate-50/80 transition print:hidden"
+                          >
+                            <td className="py-3 px-4">
                               <Link
                                 href={`/siswa?lembaga_id=${lem.id}`}
-                                className="text-blue-700 hover:text-blue-900 font-semibold text-xs hover:underline"
+                                className="font-semibold text-slate-900 hover:text-blue-700 hover:underline"
                               >
-                                {role === 'operator_sekolah'
-                                  ? 'Kelola Siswa →'
-                                  : 'Lihat Siswa →'}
+                                {lem.nama}
                               </Link>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                              <p className="text-[11px] text-slate-500">
+                                NPSN: {lem.npsn || '-'} • Desa {lem.desa || '-'}
+                              </p>
+                            </td>
+                            <td className="py-3 px-4">
+                              <JenjangBadge jenjang={lem.jenjang} />
+                            </td>
+                            <td className="py-3 px-4 text-slate-600">
+                              {lem.kecamatan_nama || '-'}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <Link
+                                href={`/siswa?lembaga_id=${lem.id}`}
+                                title={`Buka data siswa ${lem.nama}`}
+                                className="inline-flex items-center justify-center min-w-[2rem] px-2 py-0.5 rounded-md font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 hover:underline transition"
+                              >
+                                {Number(lem.total_siswa ?? 0)}
+                              </Link>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap no-print">
+                              <div className="inline-flex items-center gap-3">
+                                {(isAdminDinas ||
+                                  (role === 'operator_sekolah' &&
+                                    String(currentUser.lembaga_id || '') === String(lem.id))) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditLembaga(lem)}
+                                    className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 font-semibold text-xs hover:underline no-print"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    {role === 'operator_sekolah' ? 'Profil Lembaga' : 'Edit'}
+                                  </button>
+                                )}
+                                {isAdminDinas && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeleteLembagaError('');
+                                      setDeleteLembagaTarget(lem);
+                                    }}
+                                    className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-800 font-semibold text-xs hover:underline no-print"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    Hapus
+                                  </button>
+                                )}
+                                <Link
+                                  href={`/siswa?lembaga_id=${lem.id}`}
+                                  className="text-blue-700 hover:text-blue-900 font-semibold text-xs hover:underline"
+                                >
+                                  {role === 'operator_sekolah'
+                                    ? 'Kelola Siswa →'
+                                    : 'Lihat Siswa →'}
+                                </Link>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                        {filteredLembaga.map((lem, idx) => (
+                          <tr key={`print-lem-${lem.id}`} className="hidden print:table-row">
+                            <td className="py-1.5 px-2 text-center">{idx + 1}</td>
+                            <td className="py-1.5 px-2 font-semibold">{lem.nama || '-'}</td>
+                            <td className="py-1.5 px-2 font-mono">{lem.npsn || '-'}</td>
+                            <td className="py-1.5 px-2">{lem.desa || '-'}</td>
+                            <td className="py-1.5 px-2">{lem.jenjang || '-'}</td>
+                            <td className="py-1.5 px-2">{lem.kecamatan_nama || '-'}</td>
+                            <td className="py-1.5 px-2 text-center font-bold">
+                              {Number(lem.total_siswa ?? 0).toLocaleString('id-ID')}
+                            </td>
+                          </tr>
+                        ))}
+                      </>
                     )}
                   </tbody>
+                  {filteredLembaga.length > 0 && (
+                    <tfoot className="hidden print:table-footer-group">
+                      <tr className="bg-slate-200 font-bold text-slate-900">
+                        <td colSpan={6} className="py-1.5 px-2">
+                          Total Lembaga Tersaring: {filteredLembaga.length} Lembaga
+                        </td>
+                        <td className="py-1.5 px-2 text-center">
+                          {filteredLembaga
+                            .reduce((sum, l) => sum + Number(l.total_siswa ?? 0), 0)
+                            .toLocaleString('id-ID')}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </CardContent>
+
+              <TablePaginationControls
+                currentPage={safeLembagaPage}
+                totalPages={lembagaTotalPages}
+                totalItems={filteredLembaga.length}
+                itemsPerPage={lembagaItemsPerPage}
+                onPageChange={setLembagaPage}
+                onItemsPerPageChange={(next) => {
+                  setLembagaItemsPerPage(next);
+                  setLembagaPage(1);
+                }}
+                itemLabel="lembaga"
+              />
             </Card>
           </div>
 
           {/* Distribusi Jenjang (Compact Bottom Row) */}
-          <Card>
-            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <Card
+            className={`overflow-hidden print:border-none print:shadow-none ${
+              printSection === 'distribusi' ? '' : 'print:hidden'
+            }`}
+          >
+            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 no-print">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   Distribusi Jenjang Peserta Didik
@@ -1224,18 +1397,30 @@ export default function DashboardPage() {
                   Proporsi siswa per jenjang pendidikan dalam cakupan akun Anda
                 </p>
               </div>
-              <Link href="/laporan" className="no-print">
+              <div className="flex items-center gap-2 shrink-0 flex-wrap no-print">
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
-                  leftIcon={<FileText className="w-3.5 h-3.5" />}
-                  rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                  onClick={() => handlePrintSection('distribusi')}
+                  className="no-print"
+                  leftIcon={<Printer className="w-3.5 h-3.5" />}
                 >
-                  Halaman Laporan &amp; Cetak
+                  Cetak PDF
                 </Button>
-              </Link>
+                <Link href="/laporan" className="no-print">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    leftIcon={<FileText className="w-3.5 h-3.5" />}
+                    rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                  >
+                    Halaman Laporan &amp; Cetak
+                  </Button>
+                </Link>
+              </div>
             </div>
-            <CardContent className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <CardContent className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:hidden">
               <div>
                 <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
                   <span>KB / PAUD</span>
@@ -1308,6 +1493,56 @@ export default function DashboardPage() {
                 </div>
               </div>
             </CardContent>
+
+            {/* Tabel Khusus Cetak PDF Distribusi Jenjang (Terpisah & Tanpa Header Pengantar) */}
+            <div className="hidden print:block">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-100 font-bold">
+                    <th className="py-1.5 px-2 text-center w-10">No</th>
+                    <th className="py-1.5 px-3">Jenjang Pendidikan</th>
+                    <th className="py-1.5 px-3 text-center">Jumlah Siswa</th>
+                    <th className="py-1.5 px-3 text-center">Persentase</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    { label: 'KB / PAUD', count: stats.siswaKB },
+                    { label: 'TK', count: stats.siswaTK },
+                    { label: 'SPS / Posyandu', count: stats.siswaSPS },
+                    { label: 'TPA', count: stats.siswaTPA },
+                  ].map((item, idx) => {
+                    const pct =
+                      stats.totalSiswa > 0
+                        ? ((item.count / stats.totalSiswa) * 100).toFixed(1)
+                        : '0.0';
+                    return (
+                      <tr key={item.label}>
+                        <td className="py-1.5 px-2 text-center">{idx + 1}</td>
+                        <td className="py-1.5 px-3 font-semibold">{item.label}</td>
+                        <td className="py-1.5 px-3 text-center font-bold">
+                          {Number(item.count ?? 0).toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-1.5 px-3 text-center">{pct}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-slate-200 font-bold">
+                    <td colSpan={2} className="py-1.5 px-3">
+                      Total Keseluruhan Peserta Didik
+                    </td>
+                    <td className="py-1.5 px-3 text-center">
+                      {Number(stats.totalSiswa ?? 0).toLocaleString('id-ID')}
+                    </td>
+                    <td className="py-1.5 px-3 text-center">
+                      {stats.totalSiswa > 0 ? '100.0%' : '0.0%'}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
           </Card>
       </div>
 

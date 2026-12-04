@@ -22,6 +22,10 @@ import { JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { LembagaImportModal } from '@/components/lembaga/LembagaImportModal';
 import { ImportResultModal } from '@/components/ui/ImportResultModal';
+import {
+  TablePaginationControls,
+  TableRowLimitBar,
+} from '@/components/ui/TablePaginationControls';
 import { AppDataStore } from '@/lib/store';
 import {
   Lembaga,
@@ -43,6 +47,8 @@ export default function LembagaPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedKec, setSelectedKec] = useState('all');
   const [selectedJenjang, setSelectedJenjang] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(12);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -115,6 +121,10 @@ export default function LembagaPage() {
     void init();
   }, []);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedKec, selectedJenjang]);
+
   if (!currentUser) return null;
 
   const role = normalizeRole(currentUser.role);
@@ -136,6 +146,16 @@ export default function LembagaPage() {
     }
     return true;
   });
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredList.length / Math.max(1, itemsPerPage))
+  );
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedList = filteredList.slice(
+    (safeCurrentPage - 1) * itemsPerPage,
+    safeCurrentPage * itemsPerPage
+  );
 
   const handleOpenAdd = () => {
     setEditingLembaga(null);
@@ -258,15 +278,6 @@ export default function LembagaPage() {
       subtitle="Data lembaga TK, KB, SPS, dan TPA se-Kabupaten Boyolali"
       breadcrumbs={[{ label: 'Lembaga' }]}
     >
-      <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
-        <h2 className="text-lg font-bold uppercase">
-          DAFTAR LEMBAGA PENDIDIKAN PAUDNI KAB. BOYOLALI
-        </h2>
-        <p className="text-xs text-slate-600">
-          Dicetak oleh: {currentUser.nama} • Total: {filteredList.length} Lembaga
-        </p>
-      </div>
-
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
         <div>
           <span className="text-xs font-semibold text-slate-500">
@@ -377,14 +388,29 @@ export default function LembagaPage() {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <Card className="mb-4 overflow-hidden no-print">
+        <TableRowLimitBar
+          currentPage={safeCurrentPage}
+          totalPages={totalPages}
+          totalItems={filteredList.length}
+          itemsPerPage={itemsPerPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="lembaga"
+          className="border-b-0"
+        />
+      </Card>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 print:hidden">
         {filteredList.length === 0 ? (
           <div className="col-span-full py-12 text-center text-slate-400 bg-white rounded-xl border border-slate-200">
             <School className="w-8 h-8 mx-auto mb-2 text-slate-300" />
             <p className="font-semibold text-slate-600">Tidak ada data lembaga yang cocok</p>
           </div>
         ) : (
-          filteredList.map((lem) => (
+          paginatedList.map((lem) => (
             <Card
               key={lem.id}
               className="hover:shadow-md transition-shadow flex flex-col justify-between"
@@ -472,6 +498,70 @@ export default function LembagaPage() {
             </Card>
           ))
         )}
+      </div>
+
+      {filteredList.length > 0 && (
+        <Card className="mt-6 overflow-hidden no-print">
+          <TablePaginationControls
+            currentPage={safeCurrentPage}
+            totalPages={totalPages}
+            totalItems={filteredList.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={(next) => {
+              setItemsPerPage(next);
+              setCurrentPage(1);
+            }}
+            itemLabel="lembaga"
+          />
+        </Card>
+      )}
+
+      {/* Tabel Khusus Cetak PDF untuk Data Lembaga */}
+      <div className="hidden print:block">
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="bg-slate-100 font-bold">
+              <th className="py-2 px-2 text-center w-10">No</th>
+              <th className="py-2 px-3">Nama Lembaga</th>
+              <th className="py-2 px-3">NPSN</th>
+              <th className="py-2 px-3">Jenjang</th>
+              <th className="py-2 px-3">Status</th>
+              <th className="py-2 px-3">Desa / Alamat</th>
+              <th className="py-2 px-3">Kecamatan</th>
+              <th className="py-2 px-3 text-center">Jml Siswa</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredList.map((lem, idx) => (
+              <tr key={`print-lem-${lem.id}`}>
+                <td className="py-1.5 px-2 text-center">{idx + 1}</td>
+                <td className="py-1.5 px-3 font-semibold">{lem.nama || '-'}</td>
+                <td className="py-1.5 px-3 font-mono">{lem.npsn || '-'}</td>
+                <td className="py-1.5 px-3">{lem.jenjang || '-'}</td>
+                <td className="py-1.5 px-3">{lem.status || '-'}</td>
+                <td className="py-1.5 px-3">
+                  {lem.desa || '-'}
+                  {lem.alamat && lem.alamat !== '-' ? ` — ${lem.alamat}` : ''}
+                </td>
+                <td className="py-1.5 px-3">{lem.kecamatan_nama || '-'}</td>
+                <td className="py-1.5 px-3 text-center font-bold">
+                  {Number(lem.total_siswa ?? 0)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="bg-slate-200 font-bold">
+              <td colSpan={7} className="py-2 px-3">
+                Total Lembaga: {filteredList.length} Lembaga
+              </td>
+              <td className="py-2 px-3 text-center">
+                {filteredList.reduce((sum, l) => sum + Number(l.total_siswa ?? 0), 0)}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
 
       <Modal

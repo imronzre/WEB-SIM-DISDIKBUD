@@ -441,7 +441,7 @@ export default function LaporanPage() {
       {/* Printable Report View (PRD 6.5: Tanpa kop dinas, hanya data, bagian atas memuat judul, filter, tanggal cetak) */}
       <div className="bg-white p-6 sm:p-8 rounded-xl border border-slate-200 shadow-sm print-container print:p-0 print:border-none print:shadow-none">
         {/* Header Laporan Sesuai PRD */}
-        <div className="border-b-2 border-slate-900 pb-4 mb-6">
+        <div className="border-b-2 border-slate-900 pb-4 mb-6 no-print">
           <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight uppercase text-center sm:text-left">
             LAPORAN REKAPITULASI DATA PESERTA DIDIK
           </h2>
@@ -469,16 +469,18 @@ export default function LaporanPage() {
             </div>
 
             <div>
-              <span className="text-[10px] text-slate-400 block uppercase font-bold">
+              <span className="text-[10px] text-slate-400 print:text-slate-600 block uppercase font-bold">
                 Jenjang
               </span>
               <strong className="text-slate-900">
-                {filterJenjang !== 'all' ? filterJenjang : 'Semua Jenjang'}
+                {filterJenjang !== 'all'
+                  ? filterJenjang
+                  : 'Semua Jenjang (PAUD, TK, Posyandu, KB, SPS, TPA)'}
               </strong>
             </div>
 
             <div>
-              <span className="text-[10px] text-slate-400 block uppercase font-bold">
+              <span className="text-[10px] text-slate-400 print:text-slate-600 block uppercase font-bold">
                 Tanggal Cetak
               </span>
               <strong className="text-slate-900">{currentDateFormatted}</strong>
@@ -488,11 +490,14 @@ export default function LaporanPage() {
 
         {/* Ringkasan Rekapitulasi Terpisah Per Lembaga (Khusus Admin Kecamatan & Admin Dinas) */}
         {role !== 'operator_sekolah' && recapPerLembaga.length > 0 && (
-          <div className="mb-6">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
-              Rekapitulasi Jumlah Siswa Per Lembaga ({recapPerLembaga.length} Lembaga)
+          <div className="mb-6 no-print">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1 no-print">
+              1. Rekapitulasi Jumlah Siswa Per Lembaga ({recapPerLembaga.length} Lembaga)
             </h3>
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <p className="text-[11px] text-slate-500 mb-2 no-print">
+              Rincian jumlah peserta didik terpisah per satuan lembaga sesuai jenjang dan kecamatan wilayah kerja.
+            </p>
+            <div className="overflow-x-auto border border-slate-200 rounded-lg print:border-none">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-300">
@@ -507,36 +512,61 @@ export default function LaporanPage() {
                   {recapPerLembaga.map((lem, idx) => (
                     <tr key={lem.id} className="hover:bg-slate-50">
                       <td className="py-1.5 px-2 text-center text-slate-500">{idx + 1}</td>
-                      <td className="py-1.5 px-3 font-semibold text-slate-900">{lem.nama}</td>
-                      <td className="py-1.5 px-3">{lem.jenjang}</td>
-                      <td className="py-1.5 px-3">{lem.kecamatan_nama}</td>
+                      <td className="py-1.5 px-3 font-semibold text-slate-900">
+                        {lem.nama || '-'}
+                      </td>
+                      <td className="py-1.5 px-3">{lem.jenjang || '-'}</td>
+                      <td className="py-1.5 px-3">{lem.kecamatan_nama || '-'}</td>
                       <td className="py-1.5 px-3 text-center font-bold text-blue-700">
-                        {lem.jumlahSiswa}
+                        {Number(lem.jumlahSiswa ?? 0)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="bg-slate-100 font-bold text-slate-900 border-t border-slate-300">
+                    <td colSpan={4} className="py-2 px-3">
+                      Total Keseluruhan ({recapPerLembaga.length} Lembaga)
+                    </td>
+                    <td className="py-2 px-3 text-center">
+                      {recapPerLembaga.reduce(
+                        (sum, item) => sum + Number(item.jumlahSiswa ?? 0),
+                        0
+                      )}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
         )}
 
         {/* Tabel Data Tabular */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+        <div className="mb-2 no-print">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+            {role !== 'operator_sekolah' && recapPerLembaga.length > 0
+              ? `2. Daftar Rincian Peserta Didik (${filteredSiswa.length} Siswa)`
+              : `Daftar Rincian Peserta Didik (${filteredSiswa.length} Siswa)`}
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Data individu peserta didik lengkap beserta NISN, tanggal lahir, orang tua, lembaga, jenjang, dan kecamatan.
+          </p>
+        </div>
+        <div className="overflow-x-auto print:overflow-visible">
+          <table className="w-full text-left border-collapse text-xs print-table-compact">
             <thead>
               <tr className="bg-slate-100 text-slate-800 font-bold border-y border-slate-300">
-                <th className="py-2.5 px-2 text-center w-10">No</th>
-                <th className="py-2.5 px-3">NISN</th>
-                <th className="py-2.5 px-3">Nama Lengkap</th>
-                <th className="py-2.5 px-3">Tanggal Lahir</th>
-                <th className="py-2.5 px-3 text-center">Usia</th>
-                <th className="py-2.5 px-3">Alamat</th>
-                <th className="py-2.5 px-3">Nama Ayah</th>
-                <th className="py-2.5 px-3">Nama Ibu</th>
-                <th className="py-2.5 px-3">Lembaga</th>
-                <th className="py-2.5 px-3">Jenjang</th>
-                <th className="py-2.5 px-3">Kecamatan</th>
+                <th className="py-2.5 px-2 text-center w-10 print:w-[3.5%]">No</th>
+                <th className="py-2.5 px-3 print:w-[9.5%]">NISN</th>
+                <th className="py-2.5 px-3 print:w-[13%]">Nama Lengkap</th>
+                <th className="py-2.5 px-3 print:w-[9%]">Tanggal Lahir</th>
+                <th className="py-2.5 px-3 text-center print:w-[4.5%]">Usia</th>
+                <th className="py-2.5 px-3 print:w-[13%]">Alamat</th>
+                <th className="py-2.5 px-3 print:w-[10%]">Nama Ayah</th>
+                <th className="py-2.5 px-3 print:w-[10%]">Nama Ibu</th>
+                <th className="py-2.5 px-3 print:w-[12.5%]">Lembaga</th>
+                <th className="py-2.5 px-3 print:w-[6.5%]">Jenjang</th>
+                <th className="py-2.5 px-3 print:w-[8.5%]">Kecamatan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -555,17 +585,17 @@ export default function LaporanPage() {
                       <td className="py-2 px-3 font-mono">
                         {s.nisn || '-'}
                       </td>
-                      <td className="py-2 px-3 font-bold text-slate-900">{s.nama}</td>
-                      <td className="py-2 px-3">{formatDateIndo(s.tanggal_lahir)}</td>
+                      <td className="py-2 px-3 font-bold text-slate-900">{s.nama || '-'}</td>
+                      <td className="py-2 px-3">{formatDateIndo(s.tanggal_lahir) || '-'}</td>
                       <td className="py-2 px-3 text-center">
                         {age !== null ? `${age} th` : '-'}
                       </td>
-                      <td className="py-2 px-3">{s.alamat}</td>
-                      <td className="py-2 px-3">{s.nama_ayah}</td>
-                      <td className="py-2 px-3">{s.nama_ibu}</td>
-                      <td className="py-2 px-3 font-medium">{s.lembaga_nama}</td>
-                      <td className="py-2 px-3">{s.jenjang}</td>
-                      <td className="py-2 px-3">{s.kecamatan_nama}</td>
+                      <td className="py-2 px-3">{s.alamat || '-'}</td>
+                      <td className="py-2 px-3">{s.nama_ayah || '-'}</td>
+                      <td className="py-2 px-3">{s.nama_ibu || '-'}</td>
+                      <td className="py-2 px-3 font-medium">{s.lembaga_nama || '-'}</td>
+                      <td className="py-2 px-3">{s.jenjang || '-'}</td>
+                      <td className="py-2 px-3">{s.kecamatan_nama || '-'}</td>
                     </tr>
                   );
                 })
@@ -575,7 +605,7 @@ export default function LaporanPage() {
         </div>
 
         {/* Footer Summary Ringkasan Cetak */}
-        <div className="mt-8 pt-4 border-t border-slate-300 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500">
+        <div className="mt-8 pt-4 border-t border-slate-300 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 no-print">
           <div>
             Dicetak oleh: <strong>{currentUser.nama}</strong> ({currentUser.role})
           </div>

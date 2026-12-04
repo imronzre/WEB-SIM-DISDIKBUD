@@ -20,6 +20,10 @@ import { Card, CardContent } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
+import {
+  TablePaginationControls,
+  TableRowLimitBar,
+} from '@/components/ui/TablePaginationControls';
 import { AppDataStore } from '@/lib/store';
 import {
   ActivityLog,
@@ -112,7 +116,7 @@ export default function LogAktivitasPage() {
   const [selectedKecamatan, setSelectedKecamatan] = useState('all');
   const [selectedLembaga, setSelectedLembaga] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 20;
+  const [itemsPerPage, setItemsPerPage] = useState(20);
 
   // Detail modal
   const [detailLog, setDetailLog] = useState<EnrichedActivityLog | null>(null);
@@ -327,9 +331,10 @@ export default function LogAktivitasPage() {
   if (!currentUser) return null;
 
   const totalPages = Math.ceil(filteredLogs.length / itemsPerPage) || 1;
+  const safePage = Math.min(currentPage, totalPages);
   const paginatedLogs = filteredLogs.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
+    (safePage - 1) * itemsPerPage,
+    safePage * itemsPerPage
   );
 
   const hasActiveFilter =
@@ -425,16 +430,6 @@ export default function LogAktivitasPage() {
       }
       breadcrumbs={[{ label: 'Log Aktivitas' }]}
     >
-      {/* Print Header */}
-      <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
-        <h2 className="text-lg font-bold uppercase">
-          LAPORAN LOG AKTIVITAS SIM-PAUDNI KAB. BOYOLALI
-        </h2>
-        <p className="text-xs text-slate-600">
-          Dicetak oleh: {currentUser.nama} ({role}) • Total: {filteredLogs.length} aktivitas
-        </p>
-      </div>
-
       {/* Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 no-print">
         <div className="text-xs text-slate-500 font-medium">
@@ -651,8 +646,19 @@ export default function LogAktivitasPage() {
       </Card>
 
       {/* Logs Table */}
-      <Card>
-        <CardContent className="p-0 overflow-x-auto">
+      <Card className="print:border-none print:shadow-none">
+        <TableRowLimitBar
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filteredLogs.length}
+          itemsPerPage={itemsPerPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="log"
+        />
+        <CardContent className="p-0 overflow-x-auto print:overflow-visible">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
@@ -750,31 +756,18 @@ export default function LogAktivitasPage() {
             </tbody>
           </table>
 
-          {totalPages > 1 && (
-            <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 no-print">
-              <span>
-                Halaman <strong>{currentPage}</strong> dari <strong>{totalPages}</strong>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={currentPage <= 1}
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                >
-                  Sebelumnya
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={currentPage >= totalPages}
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                >
-                  Berikutnya
-                </Button>
-              </div>
-            </div>
-          )}
+          <TablePaginationControls
+            currentPage={safePage}
+            totalPages={totalPages}
+            totalItems={filteredLogs.length}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={(next) => {
+              setItemsPerPage(next);
+              setCurrentPage(1);
+            }}
+            itemLabel="log"
+          />
         </CardContent>
       </Card>
 

@@ -21,6 +21,10 @@ import { Button } from '@/components/ui/Button';
 import { Badge, JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { ImportResultModal } from '@/components/ui/ImportResultModal';
+import {
+    TablePaginationControls,
+    TableRowLimitBar,
+} from '@/components/ui/TablePaginationControls';
 import { AppDataStore } from '@/lib/store';
 import {
     PTK,
@@ -104,7 +108,7 @@ function PTKContent() {
 
     // Pagination
     const [currentPage, setCurrentPage] = useState(1);
-    const itemsPerPage = 8;
+    const [itemsPerPage, setItemsPerPage] = useState(8);
 
     // Modal Tambah/Edit & Hapus
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -321,9 +325,10 @@ function PTKContent() {
     });
 
     const totalPages = Math.ceil(filteredPTK.length / itemsPerPage) || 1;
+    const safePage = Math.min(currentPage, totalPages);
     const paginatedPTK = filteredPTK.slice(
-        (currentPage - 1) * itemsPerPage,
-        currentPage * itemsPerPage
+        (safePage - 1) * itemsPerPage,
+        safePage * itemsPerPage
     );
 
     const canModify = role === 'admin_dinas' || role === 'operator_sekolah';
@@ -625,16 +630,6 @@ function PTKContent() {
             }
             breadcrumbs={[{ label: 'Data PTK' }]}
         >
-            {/* Print Header */}
-            <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
-                <h2 className="text-lg font-bold uppercase">
-                    DAFTAR PENDIDIK &amp; TENAGA KEPENDIDIKAN (PTK) PAUDNI BOYOLALI
-                </h2>
-                <p className="text-xs text-slate-600">
-                    Dicetak oleh: {currentUser.nama} • Total: {filteredPTK.length} PTK
-                </p>
-            </div>
-
             {/* Top Action Bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
                 <div>
@@ -793,7 +788,18 @@ function PTKContent() {
             </Card>
 
             {/* PTK Data Table */}
-            <Card>
+            <Card className="print:hidden">
+                <TableRowLimitBar
+                    currentPage={safePage}
+                    totalPages={totalPages}
+                    totalItems={filteredPTK.length}
+                    itemsPerPage={itemsPerPage}
+                    onItemsPerPageChange={(next) => {
+                        setItemsPerPage(next);
+                        setCurrentPage(1);
+                    }}
+                    itemLabel="PTK"
+                />
                 <CardContent className="p-0 overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                         <thead>
@@ -830,7 +836,7 @@ function PTKContent() {
                                     {paginatedPTK.map((p, idx) => (
                                         <tr key={p.id} className="hover:bg-slate-50/80 transition print:hidden">
                                             <td className="py-3 px-4 text-center text-slate-400 font-medium">
-                                                {(currentPage - 1) * itemsPerPage + idx + 1}
+                                                {(safePage - 1) * itemsPerPage + idx + 1}
                                             </td>
                                             <td className="py-3 px-4">
                                                 <p className="font-bold text-slate-900">{p.nama}</p>
@@ -903,56 +909,67 @@ function PTKContent() {
                                             )}
                                         </tr>
                                     ))}
-                                    {filteredPTK.map((p, idx) => (
-                                        <tr key={`print-${p.id}`} className="hidden print:table-row">
-                                            <td className="py-2 px-3 text-center">{idx + 1}</td>
-                                            <td className="py-2 px-3">
-                                                <p className="font-bold">{p.nama}</p>
-                                                <p className="text-[10px] font-mono">NUPTK: {p.nuptk || '-'}</p>
-                                            </td>
-                                            <td className="py-2 px-3">{p.jabatan}</td>
-                                            <td className="py-2 px-3">{p.alamat}</td>
-                                            <td className="py-2 px-3 font-mono">{p.no_whatsapp}</td>
-                                            <td className="py-2 px-3">
-                                                {p.lembaga_nama} (Kec. {p.kecamatan_nama})
-                                            </td>
-                                        </tr>
-                                    ))}
                                 </>
                             )}
                         </tbody>
                     </table>
                 </CardContent>
 
-                {totalPages > 1 && (
-                    <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 no-print">
-                        <span>
-                            Halaman <strong>{currentPage}</strong> dari{' '}
-                            <strong>{totalPages}</strong>
-                        </span>
-                        <div className="flex items-center gap-1">
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={currentPage === 1}
-                                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                            >
-                                Sebelumnya
-                            </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={currentPage === totalPages}
-                                onClick={() =>
-                                    setCurrentPage((p) => Math.min(totalPages, p + 1))
-                                }
-                            >
-                                Selanjutnya
-                            </Button>
-                        </div>
-                    </div>
-                )}
+                <TablePaginationControls
+                    currentPage={safePage}
+                    totalPages={totalPages}
+                    totalItems={filteredPTK.length}
+                    itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage}
+                    onItemsPerPageChange={(next) => {
+                        setItemsPerPage(next);
+                        setCurrentPage(1);
+                    }}
+                    itemLabel="PTK"
+                />
             </Card>
+
+            {/* Tabel Khusus Cetak PDF Data PTK (Kolom NUPTK & Nama Terpisah) */}
+            <div className="hidden print:block">
+                <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr className="bg-slate-100 font-bold">
+                            <th className="py-1.5 px-2 text-center w-9">No</th>
+                            <th className="py-1.5 px-2">NUPTK</th>
+                            <th className="py-1.5 px-2">Nama Lengkap</th>
+                            <th className="py-1.5 px-2">Jabatan</th>
+                            <th className="py-1.5 px-2">Alamat Rumah</th>
+                            <th className="py-1.5 px-2">No. WhatsApp</th>
+                            <th className="py-1.5 px-2">Lembaga</th>
+                            <th className="py-1.5 px-2">Jenjang</th>
+                            <th className="py-1.5 px-2">Kecamatan</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {filteredPTK.length === 0 ? (
+                            <tr>
+                                <td colSpan={9} className="py-4 text-center">
+                                    Tidak ada data PTK.
+                                </td>
+                            </tr>
+                        ) : (
+                            filteredPTK.map((p, idx) => (
+                                <tr key={`print-${p.id}`}>
+                                    <td className="py-1 px-2 text-center">{idx + 1}</td>
+                                    <td className="py-1 px-2 font-mono">{p.nuptk || '-'}</td>
+                                    <td className="py-1 px-2 font-bold">{p.nama || '-'}</td>
+                                    <td className="py-1 px-2">{p.jabatan || '-'}</td>
+                                    <td className="py-1 px-2">{p.alamat || '-'}</td>
+                                    <td className="py-1 px-2 font-mono">{p.no_whatsapp || '-'}</td>
+                                    <td className="py-1 px-2">{p.lembaga_nama || '-'}</td>
+                                    <td className="py-1 px-2">{p.jenjang || 'TK'}</td>
+                                    <td className="py-1 px-2">{p.kecamatan_nama || '-'}</td>
+                                </tr>
+                            ))
+                        )}
+                    </tbody>
+                </table>
+            </div>
 
             {/* Modal Unggah Excel PTK */}
             <Modal

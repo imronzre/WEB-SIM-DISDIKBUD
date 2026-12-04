@@ -20,6 +20,10 @@ import { Button } from '@/components/ui/Button';
 import { Badge, JenjangBadge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { ImportResultModal } from '@/components/ui/ImportResultModal';
+import {
+  TablePaginationControls,
+  TableRowLimitBar,
+} from '@/components/ui/TablePaginationControls';
 import { AppDataStore } from '@/lib/store';
 import {
   Siswa,
@@ -89,7 +93,7 @@ function SiswaContent() {
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 8;
+  const [itemsPerPage, setItemsPerPage] = useState(8);
 
   // Modal Tambah/Edit & Hapus
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -292,9 +296,10 @@ function SiswaContent() {
   });
 
   const totalPages = Math.ceil(filteredSiswa.length / itemsPerPage) || 1;
+  const safePage = Math.min(currentPage, totalPages);
   const paginatedSiswa = filteredSiswa.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
+    (safePage - 1) * itemsPerPage,
+    safePage * itemsPerPage
   );
 
   const handleDownloadTemplate = () => {
@@ -579,7 +584,7 @@ function SiswaContent() {
         (cleanNisn
           ? String(s.nisn || '').trim().toLowerCase() === cleanNisn
           : String(s.nama || '').trim().toLowerCase() === cleanNama &&
-            String(s.tanggal_lahir || '').trim() === cleanTgl)
+          String(s.tanggal_lahir || '').trim() === cleanTgl)
     );
   };
   const existingUploadMatchCount = parsedRows.filter((r) => isUploadRowExisting(r)).length;
@@ -597,15 +602,6 @@ function SiswaContent() {
       }
       breadcrumbs={[{ label: 'Data Siswa' }]}
     >
-      {/* Print Header */}
-      <div className="hidden print:block mb-4 pb-3 border-b-2 border-slate-900">
-        <h2 className="text-lg font-bold uppercase">
-          DAFTAR DATA PESERTA DIDIK PAUDNI KAB. BOYOLALI
-        </h2>
-        <p className="text-xs text-slate-600">
-          Dicetak oleh: {currentUser.nama} • Total: {filteredSiswa.length} Peserta Didik
-        </p>
-      </div>
 
       {/* Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
@@ -779,7 +775,18 @@ function SiswaContent() {
       </Card>
 
       {/* Student Data Table */}
-      <Card>
+      <Card className="print:hidden">
+        <TableRowLimitBar
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filteredSiswa.length}
+          itemsPerPage={itemsPerPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="siswa"
+        />
         <CardContent className="p-0 overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -818,7 +825,7 @@ function SiswaContent() {
                     return (
                       <tr key={s.id} className="hover:bg-slate-50/80 transition print:hidden">
                         <td className="py-3 px-4 text-center text-slate-400 font-medium">
-                          {(currentPage - 1) * itemsPerPage + idx + 1}
+                          {(safePage - 1) * itemsPerPage + idx + 1}
                         </td>
                         <td className="py-3 px-4">
                           <p className="font-bold text-slate-900">{s.nama}</p>
@@ -890,63 +897,78 @@ function SiswaContent() {
                       </tr>
                     );
                   })}
-                  {filteredSiswa.map((s, idx) => {
-                    const age = calculateAge(s.tanggal_lahir);
-                    return (
-                      <tr key={`print-${s.id}`} className="hidden print:table-row">
-                        <td className="py-2 px-3 text-center">{idx + 1}</td>
-                        <td className="py-2 px-3">
-                          <p className="font-bold">{s.nama}</p>
-                          <p className="text-[10px] font-mono">NISN: {s.nisn || '-'}</p>
-                        </td>
-                        <td className="py-2 px-3">
-                          {formatDateIndo(s.tanggal_lahir)} {age !== null ? `(${age} th)` : ''}
-                        </td>
-                        <td className="py-2 px-3">{s.alamat}</td>
-                        <td className="py-2 px-3">
-                          {s.nama_ayah} / {s.nama_ibu}
-                        </td>
-                        <td className="py-2 px-3">
-                          {s.lembaga_nama} ({s.jenjang || 'TK'} - Kec. {s.kecamatan_nama})
-                        </td>
-                      </tr>
-                    );
-                  })}
                 </>
               )}
             </tbody>
           </table>
         </CardContent>
 
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 no-print">
-            <span>
-              Halaman <strong>{currentPage}</strong> dari{' '}
-              <strong>{totalPages}</strong>
-            </span>
-            <div className="flex items-center gap-1">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              >
-                Sebelumnya
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={currentPage === totalPages}
-                onClick={() =>
-                  setCurrentPage((p) => Math.min(totalPages, p + 1))
-                }
-              >
-                Selanjutnya
-              </Button>
-            </div>
-          </div>
-        )}
+        <TablePaginationControls
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filteredSiswa.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(next) => {
+            setItemsPerPage(next);
+            setCurrentPage(1);
+          }}
+          itemLabel="siswa"
+        />
       </Card>
+
+      {/* Tabel Khusus Cetak PDF Data Siswa (Kolom NISN & Nama Terpisah) */}
+      <div className="hidden print:block">
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="bg-slate-100 font-bold">
+              <th className="py-1.5 px-2 text-center w-9">No</th>
+              <th className="py-1.5 px-2">NISN</th>
+              <th className="py-1.5 px-2">Nama Lengkap</th>
+              <th className="py-1.5 px-2">Tgl Lahir</th>
+              <th className="py-1.5 px-2 text-center">Usia</th>
+              <th className="py-1.5 px-2">Alamat</th>
+              <th className="py-1.5 px-2">Orang Tua (Ayah / Ibu)</th>
+              <th className="py-1.5 px-2">Lembaga</th>
+              <th className="py-1.5 px-2">Jenjang</th>
+              <th className="py-1.5 px-2">Kecamatan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredSiswa.length === 0 ? (
+              <tr>
+                <td colSpan={10} className="py-4 text-center">
+                  Tidak ada data peserta didik.
+                </td>
+              </tr>
+            ) : (
+              filteredSiswa.map((s, idx) => {
+                const age = calculateAge(s.tanggal_lahir);
+                return (
+                  <tr key={`print-${s.id}`}>
+                    <td className="py-1 px-2 text-center">{idx + 1}</td>
+                    <td className="py-1 px-2 font-mono">{s.nisn || '-'}</td>
+                    <td className="py-1 px-2 font-bold">{s.nama || '-'}</td>
+                    <td className="py-1 px-2">
+                      {formatDateIndo(s.tanggal_lahir) || '-'}
+                    </td>
+                    <td className="py-1 px-2 text-center">
+                      {age !== null ? `${age} th` : '-'}
+                    </td>
+                    <td className="py-1 px-2">{s.alamat || '-'}</td>
+                    <td className="py-1 px-2">
+                      {s.nama_ayah || '-'} / {s.nama_ibu || '-'}
+                    </td>
+                    <td className="py-1 px-2">{s.lembaga_nama || '-'}</td>
+                    <td className="py-1 px-2">{s.jenjang || 'TK'}</td>
+                    <td className="py-1 px-2">{s.kecamatan_nama || '-'}</td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
 
       {/* Modal Unggah Excel Siswa */}
       <Modal
@@ -1099,10 +1121,10 @@ function SiswaContent() {
                         r.errors.length > 0
                           ? r.errors.join('; ')
                           : r.warnings.length > 0
-                          ? r.warnings.join('; ')
-                          : alreadyExists
-                          ? 'Sudah ada di sistem — otomatis disesuaikan'
-                          : 'Baru';
+                            ? r.warnings.join('; ')
+                            : alreadyExists
+                              ? 'Sudah ada di sistem — otomatis disesuaikan'
+                              : 'Baru';
                       return (
                         <tr
                           key={r.rowNumber}
@@ -1110,8 +1132,8 @@ function SiswaContent() {
                             !r.isValid
                               ? 'bg-rose-50/50'
                               : alreadyExists || r.warnings.length > 0
-                              ? 'bg-blue-50/40'
-                              : ''
+                                ? 'bg-blue-50/40'
+                                : ''
                           }
                         >
                           <td className="py-1.5 px-2 font-mono">{r.rowNumber}</td>
@@ -1131,13 +1153,12 @@ function SiswaContent() {
                             {r.nama_ayah || '-'} / {r.nama_ibu || '-'}
                           </td>
                           <td
-                            className={`py-1.5 px-2 ${
-                              r.errors.length > 0
-                                ? 'text-rose-700'
-                                : alreadyExists || r.warnings.length > 0
+                            className={`py-1.5 px-2 ${r.errors.length > 0
+                              ? 'text-rose-700'
+                              : alreadyExists || r.warnings.length > 0
                                 ? 'text-blue-700'
                                 : 'text-slate-500'
-                            }`}
+                              }`}
                           >
                             {note}
                           </td>
