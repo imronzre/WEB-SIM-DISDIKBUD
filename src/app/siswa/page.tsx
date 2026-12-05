@@ -552,8 +552,27 @@ function SiswaContent() {
     }
   };
 
+  const siswaScopeLabel = (() => {
+    const baseScope =
+      role === 'operator_sekolah'
+        ? ownSchool?.nama || currentUser.lembaga_nama || 'Lembaga'
+        : role === 'admin_kecamatan'
+          ? `Kecamatan ${currentUser.kecamatan_nama || '-'}`
+          : selectedLembaga !== 'all'
+            ? lembagaList.find((l) => String(l.id) === String(selectedLembaga))?.nama ||
+              'Lembaga Terpilih'
+            : selectedKecamatan !== 'all'
+              ? `Kecamatan ${
+                  kecamatanList.find((k) => String(k.id) === String(selectedKecamatan))
+                    ?.nama || '-'
+                }`
+              : 'Kabupaten Boyolali';
+    return `${baseScope}${selectedJenjang !== 'all' ? ` (JENJANG ${selectedJenjang})` : ''}`;
+  })();
+  const siswaExportTitle = `DATA PESERTA DIDIK (SISWA) PAUDNI — ${siswaScopeLabel}`;
+
   const handleExportExcel = () => {
-    const bytes = exportSiswaToExcel(filteredSiswa);
+    const bytes = exportSiswaToExcel(filteredSiswa, { title: siswaExportTitle });
     const blob = new Blob([bytes as unknown as BlobPart], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
@@ -921,6 +940,9 @@ function SiswaContent() {
 
       {/* Tabel Khusus Cetak PDF Data Siswa (Kolom NISN & Nama Terpisah) */}
       <div className="hidden print:block">
+        <h2 className="text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+          {siswaExportTitle}
+        </h2>
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-100 font-bold">

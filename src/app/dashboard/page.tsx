@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import Link from 'next/link';
-import * as XLSX from 'xlsx';
 import {
   Users,
   School,
@@ -31,6 +30,7 @@ import {
   TablePaginationControls,
   TableRowLimitBar,
 } from '@/components/ui/TablePaginationControls';
+import { exportTableToExcel } from '@/lib/excel';
 import { AppDataStore } from '@/lib/store';
 import {
   Lembaga,
@@ -411,6 +411,25 @@ export default function DashboardPage() {
 
   const ownSchool = role === 'operator_sekolah' ? scopedLembaga[0] : undefined;
 
+  const focusedKecObj = scopedKecamatan.find(
+    (k) => String(k.id) === String(focusedKec)
+  );
+  const activeScopeLabel =
+    role === 'operator_sekolah'
+      ? ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'Lembaga'
+      : role === 'admin_kecamatan'
+        ? `Kecamatan ${currentUser.kecamatan_nama || scopedKecamatan[0]?.nama || '-'}`
+        : focusedKec !== 'all' && focusedKecObj
+          ? `Kecamatan ${focusedKecObj.nama}`
+          : 'Kabupaten Boyolali';
+  const rekapExportTitle = `REKAPITULASI DATA LEMBAGA & SISWA PER KECAMATAN — ${activeScopeLabel}${
+    selectedJenjang !== 'all' ? ` (JENJANG ${selectedJenjang})` : ''
+  }`;
+  const lembagaExportTitle = `RINCIAN DATA LEMBAGA / SEKOLAH PAUDNI — ${activeScopeLabel}${
+    lembagaJenjang !== 'all' ? ` (JENJANG ${lembagaJenjang})` : ''
+  }`;
+  const distribusiPrintTitle = `DISTRIBUSI PESERTA DIDIK PER JENJANG PENDIDIKAN — ${activeScopeLabel}`;
+
   const handleResetFilters = () => {
     if (isAdminDinas) {
       setFocusedKec('all');
@@ -513,85 +532,80 @@ export default function DashboardPage() {
   };
 
   const handleExportRekapKecamatanExcel = () => {
-    const rows = kecamatanRecapRows.map((r, idx) => ({
-      No: idx + 1,
-      Kecamatan: r.kecamatanNama,
-      'Jumlah Lembaga': r.jumlahLembaga,
-      'Siswa KB': r.siswaKB,
-      'Siswa TK': r.siswaTK,
-      'Siswa SPS': r.siswaSPS,
-      'Siswa TPA': r.siswaTPA,
-      'Total Siswa': r.totalSiswa,
-    }));
+    const rows: (string | number)[][] = kecamatanRecapRows.map((r, idx) => [
+      idx + 1,
+      r.kecamatanNama,
+      r.jumlahLembaga,
+      r.siswaKB,
+      r.siswaTK,
+      r.siswaSPS,
+      r.siswaTPA,
+      r.totalSiswa,
+    ]);
 
-    rows.push({
-      No:
-        recapTotals.jumlahLembaga > 0 || recapTotals.totalSiswa > 0
-          ? rows.length + 1
-          : 0,
-      Kecamatan: 'Total Keseluruhan',
-      'Jumlah Lembaga': recapTotals.jumlahLembaga,
-      'Siswa KB': recapTotals.siswaKB,
-      'Siswa TK': recapTotals.siswaTK,
-      'Siswa SPS': recapTotals.siswaSPS,
-      'Siswa TPA': recapTotals.siswaTPA,
-      'Total Siswa': recapTotals.totalSiswa,
-    });
-
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    worksheet['!cols'] = [
-      { wch: 6 },
-      { wch: 24 },
-      { wch: 16 },
-      { wch: 12 },
-      { wch: 12 },
-      { wch: 12 },
-      { wch: 12 },
-      { wch: 14 },
-    ];
-
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Kecamatan');
+    rows.push([
+      recapTotals.jumlahLembaga > 0 || recapTotals.totalSiswa > 0
+        ? rows.length + 1
+        : 0,
+      'Total Keseluruhan',
+      recapTotals.jumlahLembaga,
+      recapTotals.siswaKB,
+      recapTotals.siswaTK,
+      recapTotals.siswaSPS,
+      recapTotals.siswaTPA,
+      recapTotals.totalSiswa,
+    ]);
 
     const jenjangTag = selectedJenjang === 'all' ? 'Semua' : selectedJenjang;
     const tanggal = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(
-      workbook,
-      `Rekap_Kecamatan_PAUDNI_${jenjangTag}_${tanggal}.xlsx`
-    );
+    exportTableToExcel({
+      title: rekapExportTitle,
+      sheetName: 'Rekap Kecamatan',
+      fileName: `Rekap_Kecamatan_PAUDNI_${jenjangTag}_${tanggal}.xlsx`,
+      headers: [
+        'No',
+        'Kecamatan',
+        'Jumlah Lembaga',
+        'Siswa KB',
+        'Siswa TK',
+        'Siswa SPS',
+        'Siswa TPA',
+        'Total Siswa',
+      ],
+      rows,
+      colWidths: [6, 24, 16, 12, 12, 12, 12, 14],
+    });
   };
 
   const handleExportLembagaExcel = () => {
-    const rows = filteredLembaga.map((lem, idx) => ({
-      No: idx + 1,
-      'Nama Lembaga': lem.nama,
-      NPSN: lem.npsn || '-',
-      Jenjang: lem.jenjang,
-      Kecamatan: lem.kecamatan_nama || '-',
-      Desa: lem.desa || '-',
-      'Jumlah Siswa': Number(lem.total_siswa ?? 0),
-    }));
-
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    worksheet['!cols'] = [
-      { wch: 6 },
-      { wch: 30 },
-      { wch: 14 },
-      { wch: 10 },
-      { wch: 18 },
-      { wch: 18 },
-      { wch: 14 },
-    ];
-
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Rincian Lembaga');
+    const rows: (string | number)[][] = filteredLembaga.map((lem, idx) => [
+      idx + 1,
+      lem.nama,
+      lem.npsn || '-',
+      lem.jenjang,
+      lem.kecamatan_nama || '-',
+      lem.desa || '-',
+      Number(lem.total_siswa ?? 0),
+    ]);
 
     const jenjangTag = lembagaJenjang === 'all' ? 'Semua' : lembagaJenjang;
     const tanggal = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(
-      workbook,
-      `Rincian_Lembaga_PAUDNI_${jenjangTag}_${tanggal}.xlsx`
-    );
+    exportTableToExcel({
+      title: lembagaExportTitle,
+      sheetName: 'Rincian Lembaga',
+      fileName: `Rincian_Lembaga_PAUDNI_${jenjangTag}_${tanggal}.xlsx`,
+      headers: [
+        'No',
+        'Nama Lembaga',
+        'NPSN',
+        'Jenjang',
+        'Kecamatan',
+        'Desa',
+        'Jumlah Siswa',
+      ],
+      rows,
+      colWidths: [6, 30, 14, 10, 18, 18, 14],
+    });
   };
 
   const hasActiveFilter =
@@ -800,6 +814,9 @@ export default function DashboardPage() {
             />
 
             <CardContent className="p-0 overflow-x-auto">
+              <h2 className="hidden print:block text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+                {rekapExportTitle}
+              </h2>
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
@@ -1226,6 +1243,9 @@ export default function DashboardPage() {
               />
 
               <CardContent className="p-0 overflow-x-auto">
+                <h2 className="hidden print:block text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+                  {lembagaExportTitle}
+                </h2>
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
@@ -1500,6 +1520,9 @@ export default function DashboardPage() {
 
             {/* Tabel Khusus Cetak PDF Distribusi Jenjang (Terpisah & Tanpa Header Pengantar) */}
             <div className="hidden print:block">
+              <h2 className="text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+                {distribusiPrintTitle}
+              </h2>
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-100 font-bold">

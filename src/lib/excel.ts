@@ -21,6 +21,61 @@ export interface ParsedPTKExcelRow {
   warnings: string[];
 }
 
+/**
+ * Buat worksheet Excel dengan baris pertama berisi judul dokumen, diikuti baris kosong lalu header & data.
+ */
+export function createTitledWorksheet(
+  title: string,
+  headers: string[],
+  rows: (string | number)[][],
+  colWidths: number[],
+  subtitle?: string
+): XLSX.WorkSheet {
+  const sheetRows: (string | number)[][] = [[title]];
+  if (subtitle) {
+    sheetRows.push([subtitle]);
+  }
+  sheetRows.push([]);
+  sheetRows.push(headers, ...rows);
+
+  const ws = XLSX.utils.aoa_to_sheet(sheetRows);
+  ws['!cols'] = colWidths.map((wch) => ({ wch }));
+  if (headers.length > 1) {
+    const merges: XLSX.Range[] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } },
+    ];
+    if (subtitle) {
+      merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: headers.length - 1 } });
+    }
+    ws['!merges'] = merges;
+  }
+  return ws;
+}
+
+/**
+ * Ekspor tabel ke file .xlsx dengan judul di baris paling atas sheet.
+ */
+export function exportTableToExcel(params: {
+  title: string;
+  sheetName: string;
+  fileName: string;
+  headers: string[];
+  rows: (string | number)[][];
+  colWidths: number[];
+  subtitle?: string;
+}): void {
+  const wb = XLSX.utils.book_new();
+  const ws = createTitledWorksheet(
+    params.title,
+    params.headers,
+    params.rows,
+    params.colWidths,
+    params.subtitle
+  );
+  XLSX.utils.book_append_sheet(wb, ws, params.sheetName);
+  XLSX.writeFile(wb, params.fileName);
+}
+
 export const TEMPLATE_COLUMNS = [
   'NISN',
   'Nama',
@@ -255,41 +310,32 @@ export function parseAndValidateExcel(buffer: ArrayBuffer): {
 
 export function generateErrorReport(failedRows: ParsedExcelRow[]): Uint8Array {
   const wb = XLSX.utils.book_new();
-
-  const reportData = [
-    [
-      'Baris Excel',
-      'NISN',
-      'Nama',
-      'Tanggal Lahir',
-      'Alamat',
-      'Nama Ayah',
-      'Nama Ibu',
-      'Pesan Error / Alasan Gagal',
-    ],
-    ...failedRows.map((r) => [
-      r.rowNumber,
-      r.nisn,
-      r.nama,
-      r.tanggal_lahir,
-      r.alamat,
-      r.nama_ayah,
-      r.nama_ibu,
-      r.errors.join('; '),
-    ]),
+  const headers = [
+    'Baris Excel',
+    'NISN',
+    'Nama',
+    'Tanggal Lahir',
+    'Alamat',
+    'Nama Ayah',
+    'Nama Ibu',
+    'Pesan Error / Alasan Gagal',
   ];
-
-  const ws = XLSX.utils.aoa_to_sheet(reportData);
-  ws['!cols'] = [
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 26 },
-    { wch: 16 },
-    { wch: 30 },
-    { wch: 22 },
-    { wch: 22 },
-    { wch: 50 },
-  ];
+  const rows = failedRows.map((r) => [
+    r.rowNumber,
+    r.nisn,
+    r.nama,
+    r.tanggal_lahir,
+    r.alamat,
+    r.nama_ayah,
+    r.nama_ibu,
+    r.errors.join('; '),
+  ]);
+  const ws = createTitledWorksheet(
+    'LAPORAN VALIDASI ERROR IMPOR DATA PESERTA DIDIK (SISWA)',
+    headers,
+    rows,
+    [12, 16, 26, 16, 30, 22, 22, 50]
+  );
 
   XLSX.utils.book_append_sheet(wb, ws, 'Laporan Error');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
@@ -297,7 +343,12 @@ export function generateErrorReport(failedRows: ParsedExcelRow[]): Uint8Array {
 
 export function exportSiswaToExcel(
   siswaList: Siswa[],
-  filterInfo?: { kecamatan?: string; lembaga?: string; jenjang?: string }
+  filterInfo?: {
+    title?: string;
+    kecamatan?: string;
+    lembaga?: string;
+    jenjang?: string;
+  }
 ): Uint8Array {
   const wb = XLSX.utils.book_new();
 
@@ -327,28 +378,22 @@ export function exportSiswaToExcel(
     s.kecamatan_nama || '-',
   ]);
 
-  const wsData: any[][] = [];
-  if (filterInfo?.kecamatan || filterInfo?.lembaga || filterInfo?.jenjang) {
-    wsData.push([
-      `Filter: Kecamatan=${filterInfo.kecamatan || 'Semua'} | Lembaga=${filterInfo.lembaga || 'Semua'} | Jenjang=${filterInfo.jenjang || 'Semua'}`,
-    ]);
-    wsData.push([]);
-  }
-  wsData.push(header, ...dataRows);
+  const titleParts: string[] = [];
+  if (filterInfo?.lembaga) titleParts.push(filterInfo.lembaga);
+  else if (filterInfo?.kecamatan) titleParts.push(`Kec. ${filterInfo.kecamatan}`);
+  else titleParts.push('Kabupaten Boyolali');
+  if (filterInfo?.jenjang) titleParts.push(`Jenjang ${filterInfo.jenjang}`);
 
-  const ws = XLSX.utils.aoa_to_sheet(wsData);
-  ws['!cols'] = [
-    { wch: 6 },
-    { wch: 16 },
-    { wch: 28 },
-    { wch: 16 },
-    { wch: 36 },
-    { wch: 24 },
-    { wch: 24 },
-    { wch: 12 },
-    { wch: 30 },
-    { wch: 20 },
-  ];
+  const resolvedTitle =
+    filterInfo?.title ||
+    `DATA PESERTA DIDIK (SISWA) PAUDNI — ${titleParts.join(' — ')}`;
+
+  const ws = createTitledWorksheet(
+    resolvedTitle,
+    header,
+    dataRows,
+    [6, 16, 28, 16, 36, 24, 24, 12, 30, 20]
+  );
 
   XLSX.utils.book_append_sheet(wb, ws, 'Data Siswa');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
@@ -508,44 +553,39 @@ export function generatePTKErrorReport(
   failedRows: ParsedPTKExcelRow[]
 ): Uint8Array {
   const wb = XLSX.utils.book_new();
-
-  const reportData = [
-    [
-      'Baris Excel',
-      'Nama Lengkap',
-      'NUPTK',
-      'Jabatan',
-      'Alamat Rumah',
-      'No. WhatsApp',
-      'Pesan Error',
-    ],
-    ...failedRows.map((r) => [
-      r.rowNumber,
-      r.nama,
-      r.nuptk,
-      r.jabatan,
-      r.alamat,
-      r.no_whatsapp,
-      r.errors.join('; '),
-    ]),
+  const headers = [
+    'Baris Excel',
+    'Nama Lengkap',
+    'NUPTK',
+    'Jabatan',
+    'Alamat Rumah',
+    'No. WhatsApp',
+    'Pesan Error',
   ];
-
-  const ws = XLSX.utils.aoa_to_sheet(reportData);
-  ws['!cols'] = [
-    { wch: 12 },
-    { wch: 28 },
-    { wch: 20 },
-    { wch: 18 },
-    { wch: 34 },
-    { wch: 18 },
-    { wch: 50 },
-  ];
+  const rows = failedRows.map((r) => [
+    r.rowNumber,
+    r.nama,
+    r.nuptk,
+    r.jabatan,
+    r.alamat,
+    r.no_whatsapp,
+    r.errors.join('; '),
+  ]);
+  const ws = createTitledWorksheet(
+    'LAPORAN VALIDASI ERROR IMPOR DATA PTK PAUDNI',
+    headers,
+    rows,
+    [12, 28, 20, 18, 34, 18, 50]
+  );
 
   XLSX.utils.book_append_sheet(wb, ws, 'Laporan Error PTK');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 }
 
-export function exportPTKToExcel(ptkList: PTK[]): Uint8Array {
+export function exportPTKToExcel(
+  ptkList: PTK[],
+  filterInfo?: { title?: string }
+): Uint8Array {
   const wb = XLSX.utils.book_new();
 
   const header = [
@@ -572,18 +612,13 @@ export function exportPTKToExcel(ptkList: PTK[]): Uint8Array {
     p.kecamatan_nama || '-',
   ]);
 
-  const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
-  ws['!cols'] = [
-    { wch: 6 },
-    { wch: 28 },
-    { wch: 20 },
-    { wch: 18 },
-    { wch: 34 },
-    { wch: 18 },
-    { wch: 12 },
-    { wch: 30 },
-    { wch: 20 },
-  ];
+  const ws = createTitledWorksheet(
+    filterInfo?.title ||
+      'DATA PENDIDIK & TENAGA KEPENDIDIKAN (PTK) PAUDNI — KABUPATEN BOYOLALI',
+    header,
+    rows,
+    [6, 28, 20, 18, 34, 18, 12, 30, 20]
+  );
 
   XLSX.utils.book_append_sheet(wb, ws, 'Data PTK');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
@@ -764,26 +799,21 @@ export function generateLembagaErrorReport(
   failedRows: ParsedLembagaExcelRow[]
 ): Uint8Array {
   const wb = XLSX.utils.book_new();
-  const reportData = [
-    ['Baris Excel', 'Nama Lembaga', 'NPSN', 'Jenjang', 'Kecamatan', 'Pesan Error'],
-    ...failedRows.map((r) => [
-      r.rowNumber,
-      r.nama,
-      r.npsn,
-      r.jenjang,
-      r.kecamatan_nama,
-      r.errors.join('; '),
-    ]),
-  ];
-  const ws = XLSX.utils.aoa_to_sheet(reportData);
-  ws['!cols'] = [
-    { wch: 12 },
-    { wch: 30 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 18 },
-    { wch: 45 },
-  ];
+  const headers = ['Baris Excel', 'Nama Lembaga', 'NPSN', 'Jenjang', 'Kecamatan', 'Pesan Error'];
+  const rows = failedRows.map((r) => [
+    r.rowNumber,
+    r.nama,
+    r.npsn,
+    r.jenjang,
+    r.kecamatan_nama,
+    r.errors.join('; '),
+  ]);
+  const ws = createTitledWorksheet(
+    'LAPORAN VALIDASI ERROR IMPOR DATA LEMBAGA PAUDNI',
+    headers,
+    rows,
+    [12, 30, 14, 12, 18, 45]
+  );
   XLSX.utils.book_append_sheet(wb, ws, 'Laporan Error Lembaga');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 }
@@ -886,12 +916,12 @@ export function generateKecamatanErrorReport(
   failedRows: ParsedKecamatanExcelRow[]
 ): Uint8Array {
   const wb = XLSX.utils.book_new();
-  const reportData = [
+  const ws = createTitledWorksheet(
+    'LAPORAN VALIDASI ERROR IMPOR DATA KECAMATAN PAUDNI',
     ['Baris Excel', 'Nama Kecamatan', 'Pesan Error'],
-    ...failedRows.map((r) => [r.rowNumber, r.nama, r.errors.join('; ')]),
-  ];
-  const ws = XLSX.utils.aoa_to_sheet(reportData);
-  ws['!cols'] = [{ wch: 12 }, { wch: 28 }, { wch: 45 }];
+    failedRows.map((r) => [r.rowNumber, r.nama, r.errors.join('; ')]),
+    [12, 28, 45]
+  );
   XLSX.utils.book_append_sheet(wb, ws, 'Laporan Error Kecamatan');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 }

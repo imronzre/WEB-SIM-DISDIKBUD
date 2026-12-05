@@ -281,6 +281,16 @@ export default function LaporanPage() {
       ? currentUser.lembaga_nama || 'Lembaga Anda'
       : 'Semua Lembaga';
 
+  const reportScopeLabel =
+    namaLembagaHeader !== 'Semua Lembaga'
+      ? namaLembagaHeader
+      : namaKecamatanHeader !== 'Semua Kecamatan'
+        ? namaKecamatanHeader
+        : 'Kabupaten Boyolali';
+  const reportTitle = `LAPORAN DATA PESERTA DIDIK PAUDNI — ${reportScopeLabel}${
+    filterJenjang !== 'all' ? ` (JENJANG ${filterJenjang})` : ''
+  }`;
+
   // Trigger Native Print Dialog
   const handlePrint = () => {
     window.print();
@@ -301,6 +311,7 @@ export default function LaporanPage() {
       undefined;
 
     const bytes = exportSiswaToExcel(filteredSiswa, {
+      title: reportTitle,
       kecamatan: kecName,
       lembaga: lemName,
       jenjang: filterJenjang !== 'all' ? filterJenjang : undefined,
@@ -542,6 +553,9 @@ export default function LaporanPage() {
         )}
 
         {/* Tabel Data Tabular */}
+        <h2 className="hidden print:block text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+          {reportTitle}
+        </h2>
         <div className="mb-2 no-print">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
             {role !== 'operator_sekolah' && recapPerLembaga.length > 0

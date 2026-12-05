@@ -13,6 +13,8 @@ import {
   Trash2,
   Eye,
   EyeOff,
+  Download,
+  Printer,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -23,6 +25,7 @@ import {
   TablePaginationControls,
   TableRowLimitBar,
 } from '@/components/ui/TablePaginationControls';
+import { exportTableToExcel } from '@/lib/excel';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
 import { UserProfile, Kecamatan, Lembaga, Jenjang, normalizeRole } from '@/lib/types';
@@ -769,6 +772,66 @@ export default function PenggunaPage() {
     safePage * itemsPerPage
   );
 
+  const roleTitleSuffix =
+    roleFilter === 'admin_dinas'
+      ? ' (PERAN ADMIN DINAS)'
+      : roleFilter === 'admin_kecamatan'
+        ? ' (PERAN ADMIN KECAMATAN)'
+        : roleFilter === 'operator_sekolah'
+          ? ' (PERAN OPERATOR SEKOLAH)'
+          : '';
+  const usersExportTitle = `DAFTAR AKUN PENGGUNA SIM-PAUDNI — KABUPATEN BOYOLALI${roleTitleSuffix}`;
+
+  const handleExportExcel = () => {
+    const rows: (string | number)[][] = filteredUsers.map((u, idx) => {
+      const linkedLem = u.lembaga_id
+        ? lembagaById.get(String(u.lembaga_id))
+        : undefined;
+      const resolvedLemNama = u.lembaga_nama || linkedLem?.nama || '-';
+      const resolvedKecNama =
+        u.kecamatan_nama || linkedLem?.kecamatan_nama || '-';
+      const uRole = normalizeRole(u.role);
+      const roleLabel =
+        uRole === 'admin_dinas'
+          ? 'Admin Dinas'
+          : uRole === 'admin_kecamatan'
+            ? 'Admin Kecamatan'
+            : 'Operator Sekolah';
+      const statusSandi =
+        (u.password_status || 'default') === 'default'
+          ? `Default (${DEFAULT_PASSWORD})`
+          : 'Sudah Diganti';
+      return [
+        idx + 1,
+        u.nama || '-',
+        u.email || '-',
+        roleLabel,
+        resolvedLemNama,
+        resolvedKecNama,
+        statusSandi,
+        formatDateIndo(u.created_at) || '-',
+      ];
+    });
+
+    exportTableToExcel({
+      title: usersExportTitle,
+      sheetName: 'Daftar Akun',
+      fileName: `Daftar_Akun_SIM_PAUDNI_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      headers: [
+        'No',
+        'Nama',
+        'Email',
+        'Peran',
+        'Lembaga',
+        'Kecamatan',
+        'Status Sandi',
+        'Dibuat',
+      ],
+      rows,
+      colWidths: [6, 26, 30, 18, 28, 18, 18, 16],
+    });
+  };
+
   return (
     <AppLayout
       title="Manajemen Akun"
@@ -783,24 +846,44 @@ export default function PenggunaPage() {
       )}
 
       {/* Top Bar */}
-      <div className="flex items-center justify-between gap-4 mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6 no-print">
         <span className="text-xs font-semibold text-slate-500">
           Menampilkan <strong className="text-blue-700">{filteredUsers.length}</strong> dari{' '}
           <strong>{usersList.length}</strong> akun
         </span>
 
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => void handleOpenAddModal()}
-          leftIcon={<Plus className="w-4 h-4" />}
-        >
-          Buat Akun Baru
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportExcel}
+            disabled={filteredUsers.length === 0}
+            leftIcon={<Download className="w-4 h-4" />}
+          >
+            Ekspor Excel
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => window.print()}
+            disabled={filteredUsers.length === 0}
+            leftIcon={<Printer className="w-4 h-4" />}
+          >
+            Cetak / PDF
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void handleOpenAddModal()}
+            leftIcon={<Plus className="w-4 h-4" />}
+          >
+            Buat Akun Baru
+          </Button>
+        </div>
       </div>
 
       {/* Filter */}
-      <Card className="mb-6">
+      <Card className="mb-6 no-print">
         <CardContent className="p-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -854,7 +937,7 @@ export default function PenggunaPage() {
       </Card>
 
       {/* Tabel Akun */}
-      <Card>
+      <Card className="print:border-none print:shadow-none">
         <TableRowLimitBar
           currentPage={safePage}
           totalPages={totalPages}
@@ -866,7 +949,10 @@ export default function PenggunaPage() {
           }}
           itemLabel="akun"
         />
-        <CardContent className="p-0 overflow-x-auto">
+        <CardContent className="p-0 overflow-x-auto print:overflow-visible">
+          <h2 className="hidden print:block text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+            {usersExportTitle}
+          </h2>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
@@ -875,7 +961,7 @@ export default function PenggunaPage() {
                 <th className="py-3 px-4">Wilayah / Lembaga</th>
                 <th className="py-3 px-4">Sandi</th>
                 <th className="py-3 px-4">Dibuat</th>
-                <th className="py-3 px-4 text-center">Aksi</th>
+                <th className="py-3 px-4 text-center no-print">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -893,7 +979,7 @@ export default function PenggunaPage() {
                   const resolvedLemNama = u.lembaga_nama || linkedLem?.nama || null;
                   const resolvedKecNama = u.kecamatan_nama || linkedLem?.kecamatan_nama || null;
                   return (
-                    <tr key={u.id} className="hover:bg-slate-50">
+                    <tr key={u.id} className="hover:bg-slate-50 print:hidden">
                       <td className="py-3 px-4">
                         <p className="font-bold text-slate-900">{u.nama}</p>
                         <p className="text-[11px] text-slate-500 font-mono">{u.email}</p>
@@ -944,7 +1030,7 @@ export default function PenggunaPage() {
                       <td className="py-3 px-4 text-slate-500">
                         {formatDateIndo(u.created_at)}
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 no-print">
                         <div className="flex items-center justify-center gap-1.5">
                           <Button
                             variant="outline"
@@ -994,6 +1080,41 @@ export default function PenggunaPage() {
                   );
                 })
               )}
+              {filteredUsers.map((u) => {
+                const uRole = normalizeRole(u.role);
+                const isDefaultPass = (u.password_status || 'default') === 'default';
+                const linkedLem = u.lembaga_id
+                  ? lembagaById.get(String(u.lembaga_id))
+                  : undefined;
+                const resolvedLemNama = u.lembaga_nama || linkedLem?.nama || null;
+                const resolvedKecNama =
+                  u.kecamatan_nama || linkedLem?.kecamatan_nama || null;
+                return (
+                  <tr key={`print-${u.id}`} className="hidden print:table-row">
+                    <td className="py-1.5 px-2">
+                      <span className="font-bold">{u.nama || '-'}</span> (
+                      {u.email || '-'})
+                    </td>
+                    <td className="py-1.5 px-2">
+                      {uRole === 'admin_dinas'
+                        ? 'Admin Dinas'
+                        : uRole === 'admin_kecamatan'
+                          ? 'Admin Kecamatan'
+                          : 'Operator Sekolah'}
+                    </td>
+                    <td className="py-1.5 px-2">
+                      {resolvedLemNama ||
+                        (resolvedKecNama ? `Kec. ${resolvedKecNama}` : 'Dinas')}
+                    </td>
+                    <td className="py-1.5 px-2">
+                      {isDefaultPass ? DEFAULT_PASSWORD : 'Sudah Diganti'}
+                    </td>
+                    <td className="py-1.5 px-2">
+                      {formatDateIndo(u.created_at) || '-'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </CardContent>

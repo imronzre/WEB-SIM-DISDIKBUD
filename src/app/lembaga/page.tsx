@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import * as XLSX from 'xlsx';
 import {
   School,
   Search,
@@ -26,6 +25,7 @@ import {
   TablePaginationControls,
   TableRowLimitBar,
 } from '@/components/ui/TablePaginationControls';
+import { exportTableToExcel } from '@/lib/excel';
 import { AppDataStore } from '@/lib/store';
 import {
   Lembaga,
@@ -233,39 +233,55 @@ export default function LembagaPage() {
     role === 'admin_dinas' ||
     (role === 'operator_sekolah' && Boolean(currentUser.lembaga_id));
 
-  const handleExportExcel = () => {
-    const rows = filteredList.map((lem, idx) => ({
-      No: idx + 1,
-      'Nama Lembaga': lem.nama,
-      NPSN: lem.npsn || '-',
-      Jenjang: lem.jenjang,
-      Status: lem.status,
-      Kecamatan: lem.kecamatan_nama || '-',
-      'Desa / Kelurahan': lem.desa || '-',
-      Alamat: lem.alamat || '-',
-      Kontak: lem.kontak || '-',
-      'Total Siswa': Number(lem.total_siswa ?? 0),
-    }));
+  const lembagaScopeLabel = (() => {
+    const baseScope =
+      role === 'operator_sekolah'
+        ? lembagaList[0]?.nama || currentUser.lembaga_nama || 'Lembaga'
+        : role === 'admin_kecamatan'
+          ? `Kecamatan ${currentUser.kecamatan_nama || kecamatanList[0]?.nama || '-'}`
+          : selectedKec !== 'all'
+            ? `Kecamatan ${
+                kecamatanList.find((k) => String(k.id) === String(selectedKec))
+                  ?.nama || '-'
+              }`
+            : 'Kabupaten Boyolali';
+    return `${baseScope}${selectedJenjang !== 'all' ? ` (JENJANG ${selectedJenjang})` : ''}`;
+  })();
+  const lembagaExportTitle = `DATA LEMBAGA PENDIDIKAN PAUDNI — ${lembagaScopeLabel}`;
 
-    const ws = XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [
-      { wch: 6 },
-      { wch: 30 },
-      { wch: 14 },
-      { wch: 12 },
-      { wch: 10 },
-      { wch: 18 },
-      { wch: 18 },
-      { wch: 30 },
-      { wch: 16 },
-      { wch: 12 },
-    ];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Data Lembaga');
-    XLSX.writeFile(
-      wb,
-      `Data_Lembaga_PAUDNI_Boyolali_${new Date().toISOString().slice(0, 10)}.xlsx`
-    );
+  const handleExportExcel = () => {
+    const rows: (string | number)[][] = filteredList.map((lem, idx) => [
+      idx + 1,
+      lem.nama,
+      lem.npsn || '-',
+      lem.jenjang,
+      lem.status,
+      lem.kecamatan_nama || '-',
+      lem.desa || '-',
+      lem.alamat || '-',
+      lem.kontak || '-',
+      Number(lem.total_siswa ?? 0),
+    ]);
+
+    exportTableToExcel({
+      title: lembagaExportTitle,
+      sheetName: 'Data Lembaga',
+      fileName: `Data_Lembaga_PAUDNI_Boyolali_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      headers: [
+        'No',
+        'Nama Lembaga',
+        'NPSN',
+        'Jenjang',
+        'Status',
+        'Kecamatan',
+        'Desa / Kelurahan',
+        'Alamat',
+        'Kontak',
+        'Total Siswa',
+      ],
+      rows,
+      colWidths: [6, 30, 14, 12, 10, 18, 18, 30, 16, 12],
+    });
   };
 
   const handlePrint = () => {
@@ -519,6 +535,9 @@ export default function LembagaPage() {
 
       {/* Tabel Khusus Cetak PDF untuk Data Lembaga */}
       <div className="hidden print:block">
+        <h2 className="text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+          {lembagaExportTitle}
+        </h2>
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-100 font-bold">

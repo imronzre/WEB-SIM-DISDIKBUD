@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import * as XLSX from 'xlsx';
 import {
   MapPin,
   School,
@@ -38,6 +37,7 @@ import {
   generateKecamatanTemplate,
   parseAndValidateKecamatanExcel,
   generateKecamatanErrorReport,
+  exportTableToExcel,
 } from '@/lib/excel';
 
 function normalizeKecamatanNameKey(raw?: string | null): string {
@@ -143,22 +143,25 @@ export default function KecamatanPage() {
   const existingMatchCount = parsedRows.filter((r) => isRowExisting(r)).length;
   const newEstimatedCount = Math.max(0, validUploadCount - existingMatchCount);
 
-  const handleExportExcel = () => {
-    const rows = filtered.map((k, idx) => ({
-      No: idx + 1,
-      Kecamatan: `Kec. ${k.nama}`,
-      'Jumlah Lembaga': k.total_lembaga,
-      'Jumlah Siswa': k.total_siswa,
-    }));
+  const kecamatanExportTitle =
+    'REKAPITULASI DATA KECAMATAN PAUDNI — KABUPATEN BOYOLALI';
 
-    const ws = XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [{ wch: 6 }, { wch: 24 }, { wch: 18 }, { wch: 16 }];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Kecamatan');
-    XLSX.writeFile(
-      wb,
-      `Data_Kecamatan_PAUDNI_Boyolali_${new Date().toISOString().slice(0, 10)}.xlsx`
-    );
+  const handleExportExcel = () => {
+    const rows: (string | number)[][] = filtered.map((k, idx) => [
+      idx + 1,
+      `Kec. ${k.nama}`,
+      k.total_lembaga,
+      k.total_siswa,
+    ]);
+
+    exportTableToExcel({
+      title: kecamatanExportTitle,
+      sheetName: 'Rekap Kecamatan',
+      fileName: `Data_Kecamatan_PAUDNI_Boyolali_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      headers: ['No', 'Kecamatan', 'Jumlah Lembaga', 'Jumlah Siswa'],
+      rows,
+      colWidths: [6, 24, 18, 16],
+    });
   };
 
   const handleDownloadTemplate = () => {
@@ -388,6 +391,9 @@ export default function KecamatanPage() {
 
       {/* Tabel Khusus Cetak PDF (Menampilkan seluruh data terfilter tanpa kartu/tombol) */}
       <div className="hidden print:block">
+        <h2 className="text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+          {kecamatanExportTitle}
+        </h2>
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-100 font-bold">

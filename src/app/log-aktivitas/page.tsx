@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import * as XLSX from 'xlsx';
 import {
   History,
   Search,
@@ -24,6 +23,7 @@ import {
   TablePaginationControls,
   TableRowLimitBar,
 } from '@/components/ui/TablePaginationControls';
+import { exportTableToExcel } from '@/lib/excel';
 import { AppDataStore } from '@/lib/store';
 import {
   ActivityLog,
@@ -355,35 +355,52 @@ export default function LogAktivitasPage() {
     setCurrentPage(1);
   };
 
-  const handleExportExcel = () => {
-    const rows = filteredLogs.map((log, idx) => ({
-      No: idx + 1,
-      Waktu: formatDateTimeIndo(log.created_at),
-      'Nama Pengguna': log.user_nama,
-      Peran: log.user_role,
-      Aksi: log.aksi,
-      Kecamatan: log.kecamatan_nama || '-',
-      Lembaga: log.lembaga_nama || '-',
-      Detail: log.detail || '-',
-    }));
+  const logScopeLabel =
+    role === 'operator_sekolah'
+      ? scopedLembaga[0]?.nama || currentUser.lembaga_nama || 'Lembaga'
+      : role === 'admin_kecamatan'
+        ? `Kecamatan ${currentUser.kecamatan_nama || scopedKecamatan[0]?.nama || '-'}`
+        : selectedLembaga !== 'all'
+          ? scopedLembaga.find((l) => String(l.id) === String(selectedLembaga))
+              ?.nama || 'Lembaga Terpilih'
+          : selectedKecamatan !== 'all'
+            ? `Kecamatan ${
+                scopedKecamatan.find(
+                  (k) => String(k.id) === String(selectedKecamatan)
+                )?.nama || '-'
+              }`
+            : 'Kabupaten Boyolali';
+  const logExportTitle = `LOG AKTIVITAS SISTEM SIM-PAUDNI — ${logScopeLabel}`;
 
-    const ws = XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [
-      { wch: 6 },
-      { wch: 22 },
-      { wch: 28 },
-      { wch: 18 },
-      { wch: 22 },
-      { wch: 18 },
-      { wch: 30 },
-      { wch: 55 },
-    ];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Log Aktivitas');
-    XLSX.writeFile(
-      wb,
-      `Log_Aktivitas_SIM_PAUDNI_${new Date().toISOString().slice(0, 10)}.xlsx`
-    );
+  const handleExportExcel = () => {
+    const rows: (string | number)[][] = filteredLogs.map((log, idx) => [
+      idx + 1,
+      formatDateTimeIndo(log.created_at),
+      log.user_nama,
+      log.user_role,
+      log.aksi,
+      log.kecamatan_nama || '-',
+      log.lembaga_nama || '-',
+      log.detail || '-',
+    ]);
+
+    exportTableToExcel({
+      title: logExportTitle,
+      sheetName: 'Log Aktivitas',
+      fileName: `Log_Aktivitas_SIM_PAUDNI_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      headers: [
+        'No',
+        'Waktu',
+        'Nama Pengguna',
+        'Peran',
+        'Aksi',
+        'Kecamatan',
+        'Lembaga',
+        'Detail',
+      ],
+      rows,
+      colWidths: [6, 22, 28, 18, 22, 18, 30, 55],
+    });
   };
 
   const handlePrint = () => {
@@ -659,6 +676,9 @@ export default function LogAktivitasPage() {
           itemLabel="log"
         />
         <CardContent className="p-0 overflow-x-auto print:overflow-visible">
+          <h2 className="hidden print:block text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+            {logExportTitle}
+          </h2>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">

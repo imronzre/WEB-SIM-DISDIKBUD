@@ -346,8 +346,28 @@ function PTKContent() {
         URL.revokeObjectURL(url);
     };
 
+    const ptkScopeLabel = (() => {
+        const baseScope =
+            role === 'operator_sekolah'
+                ? ownSchool?.nama || currentUser.lembaga_nama || 'Lembaga'
+                : role === 'admin_kecamatan'
+                    ? `Kecamatan ${currentUser.kecamatan_nama || '-'}`
+                    : selectedLembaga !== 'all'
+                        ? lembagaList.find((l) => String(l.id) === String(selectedLembaga))
+                              ?.nama || 'Lembaga Terpilih'
+                        : selectedKecamatan !== 'all'
+                            ? `Kecamatan ${
+                                  kecamatanList.find(
+                                      (k) => String(k.id) === String(selectedKecamatan)
+                                  )?.nama || '-'
+                              }`
+                            : 'Kabupaten Boyolali';
+        return `${baseScope}${selectedJabatan !== 'all' ? ` (${selectedJabatan})` : ''}`;
+    })();
+    const ptkExportTitle = `DATA PENDIDIK & TENAGA KEPENDIDIKAN (PTK) PAUDNI — ${ptkScopeLabel}`;
+
     const handleExportExcel = () => {
-        const bytes = exportPTKToExcel(filteredPTK);
+        const bytes = exportPTKToExcel(filteredPTK, { title: ptkExportTitle });
         const blob = new Blob([bytes as unknown as BlobPart], {
             type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         });
@@ -933,6 +953,9 @@ function PTKContent() {
 
             {/* Tabel Khusus Cetak PDF Data PTK (Kolom NUPTK & Nama Terpisah) */}
             <div className="hidden print:block">
+                <h2 className="text-xs font-bold uppercase tracking-tight text-slate-900 mb-2">
+                    {ptkExportTitle}
+                </h2>
                 <table className="w-full text-left border-collapse text-xs">
                     <thead>
                         <tr className="bg-slate-100 font-bold">
