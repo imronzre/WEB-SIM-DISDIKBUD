@@ -40,6 +40,7 @@ import {
     parseAndValidatePTKExcel,
     generatePTKErrorReport,
     exportPTKToExcel,
+    normalizeOptionalNuptk,
     ParsedPTKExcelRow,
 } from '@/lib/excel';
 
@@ -555,7 +556,8 @@ function PTKContent() {
         }
 
         const cleanWa = formNoWa.replace(/[^0-9]/g, '').trim();
-        const cleanNuptk = formNuptk.replace(/[^0-9]/g, '').trim();
+        const { isProvided: hasNuptk, digits: cleanNuptk } =
+            normalizeOptionalNuptk(formNuptk);
 
         if (!targetLembagaId) {
             setFormError('Akun Anda belum terhubung dengan lembaga sekolah.');
@@ -565,7 +567,7 @@ function PTKContent() {
             setFormError('Nama lengkap PTK wajib diisi.');
             return;
         }
-        if (cleanNuptk && cleanNuptk.length !== 16) {
+        if (hasNuptk && cleanNuptk.length !== 16) {
             setFormError('Jika diisi, NUPTK harus berupa 16 digit angka.');
             return;
         }
@@ -625,7 +627,7 @@ function PTKContent() {
 
     const isUploadRowExisting = (row: ParsedPTKExcelRow) => {
         if (!row.isValid || uploadMode === 'ganti_semua') return false;
-        const cleanNuptk = String(row.nuptk || '').trim().toLowerCase();
+        const cleanNuptk = normalizeOptionalNuptk(row.nuptk).digits.toLowerCase();
         const cleanNama = String(row.nama || '').trim().toLowerCase();
         return ptkList.some(
             (p) =>

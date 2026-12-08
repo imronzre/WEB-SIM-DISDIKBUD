@@ -14,7 +14,7 @@ import {
   BulkImportResult,
   normalizeRole,
 } from './types';
-import type { ParsedPTKExcelRow } from './excel';
+import { normalizeOptionalNuptk, type ParsedPTKExcelRow } from './excel';
 import { isSupabaseConfigured, createClient } from './supabase/client';
 
 export const INITIAL_KECAMATAN: Kecamatan[] = [
@@ -2411,6 +2411,7 @@ export class AppDataStore {
   ): Promise<PTK> {
     const resolvedLem = await this.resolveTargetLembaga(data.lembaga_id, user);
     const nowIso = new Date().toISOString();
+    const cleanNuptk = normalizeOptionalNuptk(data.nuptk).digits || null;
 
     if (isSupabaseConfigured()) {
       const supabase = createClient();
@@ -2421,7 +2422,7 @@ export class AppDataStore {
       if (targetId && isUuid(targetId)) {
         const updatePayload = {
           nama: (data.nama || '').trim(),
-          nuptk: data.nuptk || null,
+          nuptk: cleanNuptk,
           jabatan: data.jabatan || 'Guru',
           alamat: (data.alamat || '').trim(),
           no_whatsapp: (data.no_whatsapp || '').trim(),
@@ -2442,7 +2443,7 @@ export class AppDataStore {
       } else {
         const insertPayload = {
           nama: (data.nama || '').trim(),
-          nuptk: data.nuptk || null,
+          nuptk: cleanNuptk,
           jabatan: data.jabatan || 'Guru',
           alamat: (data.alamat || '').trim(),
           no_whatsapp: (data.no_whatsapp || '').trim(),
@@ -2500,6 +2501,7 @@ export class AppDataStore {
         list[idx] = {
           ...list[idx],
           ...data,
+          nuptk: cleanNuptk,
           lembaga_id: resolvedLem.id,
           lembaga_nama: resolvedLem.nama,
           jenjang: resolvedLem.jenjang,
@@ -2520,7 +2522,7 @@ export class AppDataStore {
     const newPTK: PTK = {
       id: `ptk-${Date.now()}`,
       nama: (data.nama || '').trim(),
-      nuptk: data.nuptk || null,
+      nuptk: cleanNuptk,
       jabatan: data.jabatan || 'Guru',
       alamat: (data.alamat || '').trim(),
       no_whatsapp: (data.no_whatsapp || '').trim(),
@@ -2663,7 +2665,7 @@ export class AppDataStore {
       const toInsert: Array<Record<string, any>> = [];
 
       for (const row of validRows) {
-        const cleanNuptk = row.nuptk ? String(row.nuptk).trim() : '';
+        const cleanNuptk = normalizeOptionalNuptk(row.nuptk).digits;
         const cleanNama = String(row.nama || '').trim();
         const batchKey = getPtkKey(cleanNuptk, cleanNama);
 
@@ -2772,7 +2774,7 @@ export class AppDataStore {
     }
 
     for (const row of validRows) {
-      const cleanNuptk = row.nuptk ? String(row.nuptk).trim() : '';
+      const cleanNuptk = normalizeOptionalNuptk(row.nuptk).digits;
       const cleanNama = String(row.nama || '').trim();
       const batchKey = getPtkKey(cleanNuptk, cleanNama);
 

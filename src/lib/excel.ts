@@ -21,6 +21,43 @@ export interface ParsedPTKExcelRow {
   warnings: string[];
 }
 
+const EMPTY_PLACEHOLDER_VALUES = new Set([
+  '-',
+  '–',
+  '—',
+  'n/a',
+  'na',
+  'null',
+  'undefined',
+]);
+
+/**
+ * Mengembalikan true jika nilai sel kosong atau hanya berisi tanda placeholder kosong (misal "-").
+ */
+export function isEmptyPlaceholder(raw: unknown): boolean {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return true;
+  if (/^[-–—_.]+$/.test(trimmed)) return true;
+  return EMPTY_PLACEHOLDER_VALUES.has(trimmed.toLowerCase());
+}
+
+/**
+ * Menormalisasi input NUPTK opsional: kosong / strip / N/A dianggap tidak diisi (valid),
+ * sementara input non-placeholder diekstrak digit angkanya untuk divalidasi 16 digit.
+ */
+export function normalizeOptionalNuptk(raw: unknown): {
+  isProvided: boolean;
+  digits: string;
+} {
+  if (isEmptyPlaceholder(raw)) {
+    return { isProvided: false, digits: '' };
+  }
+  const digits = String(raw ?? '')
+    .replace(/[^0-9]/g, '')
+    .trim();
+  return { isProvided: true, digits };
+}
+
 /**
  * Buat worksheet Excel dengan baris pertama berisi judul dokumen, diikuti baris kosong lalu header & data.
  */
@@ -436,7 +473,7 @@ export function generatePTKTemplate(): Uint8Array {
   const instructionData = [
     ['PETUNJUK PENGISIAN DATA PTK PAUDNI BOYOLALI'],
     ['1. Kolom Nama Lengkap: WAJIB diisi.'],
-    ['2. Kolom NUPTK: Opsional; jika diisi harus 16 digit angka.'],
+    ['2. Kolom NUPTK: Opsional (boleh dikosongkan atau diisi "-" jika belum punya); jika diisi harus 16 digit angka.'],
     ['3. Kolom Jabatan: WAJIB diisi "Kepala Sekolah" atau "Guru".'],
     ['4. Kolom Alamat Rumah: WAJIB diisi.'],
     ['5. Kolom No. WhatsApp: WAJIB diisi angka (minimal 9 digit).'],
@@ -487,7 +524,8 @@ export function parseAndValidatePTKExcel(buffer: ArrayBuffer): {
     const alamat = findVal(['alamat rumah', 'alamat']);
     const waRaw = findVal(['whatsapp', 'wa', 'no. hp', 'no hp', 'telepon']);
 
-    const cleanNuptk = nuptkRaw.replace(/[^0-9]/g, '').trim();
+    const { isProvided: hasNuptk, digits: cleanNuptk } =
+      normalizeOptionalNuptk(nuptkRaw);
     const cleanWa = waRaw.replace(/[^0-9]/g, '').trim();
 
     const jabatan: 'Kepala Sekolah' | 'Guru' =
@@ -497,7 +535,7 @@ export function parseAndValidatePTKExcel(buffer: ArrayBuffer): {
       errors.push('Nama lengkap PTK wajib diisi');
     }
 
-    if (nuptkRaw && cleanNuptk.length !== 16) {
+    if (hasNuptk && cleanNuptk.length !== 16) {
       errors.push(`NUPTK harus 16 digit angka (ditemukan: "${nuptkRaw}")`);
     }
 
