@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { normalizeOptionalText } from '@/lib/excel';
 
 export async function POST(req: NextRequest) {
   try {
@@ -65,33 +66,63 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const cleanNamaAyah = normalizeOptionalText(row.nama_ayah);
+      const cleanNamaIbu = normalizeOptionalText(row.nama_ibu);
+      if (!cleanNamaIbu) {
+        return NextResponse.json(
+          { error: `Nama Ibu wajib diisi untuk siswa ${cleanNama || '-'}.` },
+          { status: 400 }
+        );
+      }
+
       if (matchId) {
-        await supabase
+        const updatePayload = {
+          nisn: cleanNisn || null,
+          nama: cleanNama,
+          tanggal_lahir: cleanTgl,
+          alamat: String(row.alamat || '').trim(),
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
+          updated_at: nowIso,
+        };
+        const { error: updErr } = await supabase
           .from('siswa')
-          .update({
-            nisn: cleanNisn || null,
-            nama: cleanNama,
-            tanggal_lahir: cleanTgl,
-            alamat: String(row.alamat || '').trim(),
-            nama_ayah: String(row.nama_ayah || '').trim(),
-            nama_ibu: String(row.nama_ibu || '').trim(),
-            updated_at: nowIso,
-          })
+          .update(updatePayload)
           .eq('id', matchId);
+        if (
+          updErr &&
+          !cleanNamaAyah &&
+          (updErr.code === '23502' ||
+            updErr.message.toLowerCase().includes('nama_ayah'))
+        ) {
+          await supabase
+            .from('siswa')
+            .update({ ...updatePayload, nama_ayah: '' })
+            .eq('id', matchId);
+        }
         updated++;
         existingDetails.push(
           `${cleanNama}${cleanNisn ? ` (NISN: ${cleanNisn})` : ` (Lahir: ${cleanTgl})`} — Sudah ada di sistem, otomatis disesuaikan.`
         );
       } else {
-        await supabase.from('siswa').insert({
+        const insertPayload = {
           nisn: cleanNisn || null,
           nama: cleanNama,
           tanggal_lahir: cleanTgl,
           alamat: String(row.alamat || '').trim(),
-          nama_ayah: String(row.nama_ayah || '').trim(),
-          nama_ibu: String(row.nama_ibu || '').trim(),
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
           lembaga_id: lembagaId,
-        });
+        };
+        const { error: insErr } = await supabase.from('siswa').insert(insertPayload);
+        if (
+          insErr &&
+          !cleanNamaAyah &&
+          (insErr.code === '23502' ||
+            insErr.message.toLowerCase().includes('nama_ayah'))
+        ) {
+          await supabase.from('siswa').insert({ ...insertPayload, nama_ayah: '' });
+        }
         inserted++;
       }
     }

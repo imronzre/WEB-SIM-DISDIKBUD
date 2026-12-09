@@ -42,6 +42,14 @@ export function isEmptyPlaceholder(raw: unknown): boolean {
 }
 
 /**
+ * Menormalisasi teks opsional: kosong atau placeholder ("-", "N/A", dll.) dikembalikan sebagai "".
+ */
+export function normalizeOptionalText(raw: unknown): string {
+  if (isEmptyPlaceholder(raw)) return '';
+  return String(raw ?? '').trim();
+}
+
+/**
  * Menormalisasi input NUPTK opsional: kosong / strip / N/A dianggap tidak diisi (valid),
  * sementara input non-placeholder diekstrak digit angkanya untuk divalidasi 16 digit.
  */
@@ -165,7 +173,7 @@ export function generateStudentTemplate(): Uint8Array {
     ['2. Kolom Nama: WAJIB diisi nama lengkap anak.'],
     ['3. Kolom Tanggal Lahir: WAJIB diisi format DD-MM-YYYY (contoh: 15-05-2019).'],
     ['4. Kolom Alamat: WAJIB diisi alamat tempat tinggal.'],
-    ['5. Kolom Nama Ayah: WAJIB diisi.'],
+    ['5. Kolom Nama Ayah: Opsional (boleh dikosongkan atau diisi "-" jika belum ada).'],
     ['6. Kolom Nama Ibu: WAJIB diisi.'],
   ];
   const wsPetunjuk = XLSX.utils.aoa_to_sheet(instructionData);
@@ -280,8 +288,8 @@ export function parseAndValidateExcel(buffer: ArrayBuffer): {
     const nama = findVal(['nama peserta', 'nama siswa', 'nama']);
     const tglRaw = findVal(['tanggal lahir', 'tgl lahir', 'tanggal', 'tgl']);
     const alamat = findVal(['alamat']);
-    const namaAyah = findVal(['nama ayah', 'ayah']);
-    const namaIbu = findVal(['nama ibu', 'ibu']);
+    const namaAyah = normalizeOptionalText(findVal(['nama ayah', 'ayah']));
+    const namaIbu = normalizeOptionalText(findVal(['nama ibu', 'ibu']));
 
     const cleanNisn = nisnRaw.replace(/[^0-9]/g, '');
     if (nisnRaw && cleanNisn.length !== 10) {
@@ -299,10 +307,6 @@ export function parseAndValidateExcel(buffer: ArrayBuffer): {
 
     if (!alamat) {
       errors.push('Alamat wajib diisi');
-    }
-
-    if (!namaAyah) {
-      errors.push('Nama Ayah wajib diisi');
     }
 
     if (!namaIbu) {
@@ -363,7 +367,7 @@ export function generateErrorReport(failedRows: ParsedExcelRow[]): Uint8Array {
     r.nama,
     r.tanggal_lahir,
     r.alamat,
-    r.nama_ayah,
+    r.nama_ayah || '',
     r.nama_ibu,
     r.errors.join('; '),
   ]);
@@ -408,8 +412,8 @@ export function exportSiswaToExcel(
     s.nama,
     s.tanggal_lahir,
     s.alamat,
-    s.nama_ayah,
-    s.nama_ibu,
+    s.nama_ayah || '-',
+    s.nama_ibu || '-',
     s.jenjang || '-',
     s.lembaga_nama || '-',
     s.kecamatan_nama || '-',

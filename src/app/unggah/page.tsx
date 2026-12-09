@@ -291,7 +291,7 @@ export default function UnggahSiswaPage() {
                   <strong className="text-blue-900 block font-semibold">
                     Unduh Template Standar
                   </strong>
-                  Unduh template Excel resmi berisikan format kolom wajib: NISN, Nama, Tanggal Lahir (DD-MM-YYYY), Alamat, Nama Ayah, Nama Ibu.
+                  Unduh template Excel resmi berisikan format kolom: NISN (opsional), Nama, Tanggal Lahir (DD-MM-YYYY), Alamat, Nama Ayah (opsional), dan Nama Ibu (wajib).
                 </div>
               </div>
 
@@ -605,7 +605,10 @@ export default function UnggahSiswaPage() {
                         </td>
                         <td className="py-2 px-3 truncate max-w-xs">{row.alamat}</td>
                         <td className="py-2 px-3">
-                          {row.nama_ayah} / {row.nama_ibu}
+                          {row.nama_ayah || '-'} /{' '}
+                          {row.nama_ibu || (
+                            <span className="text-red-600 italic">Kosong</span>
+                          )}
                         </td>
                         <td
                           className={`py-2 px-3 font-medium ${

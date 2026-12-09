@@ -60,7 +60,7 @@ export interface Siswa {
   nama: string;
   tanggal_lahir: string;
   alamat: string;
-  nama_ayah: string;
+  nama_ayah?: string | null;
   nama_ibu: string;
   lembaga_id: string;
   lembaga_nama?: string;
@@ -116,7 +116,7 @@ export interface ParsedExcelRow {
   nama: string;
   tanggal_lahir: string;
   alamat: string;
-  nama_ayah: string;
+  nama_ayah?: string | null;
   nama_ibu: string;
   isValid: boolean;
   errors: string[];

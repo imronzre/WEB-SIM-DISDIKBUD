@@ -14,7 +14,11 @@ import {
   BulkImportResult,
   normalizeRole,
 } from './types';
-import { normalizeOptionalNuptk, type ParsedPTKExcelRow } from './excel';
+import {
+  normalizeOptionalNuptk,
+  normalizeOptionalText,
+  type ParsedPTKExcelRow,
+} from './excel';
 import { isSupabaseConfigured, createClient } from './supabase/client';
 
 export const INITIAL_KECAMATAN: Kecamatan[] = [
@@ -313,6 +317,17 @@ function isUuid(val?: string | null): boolean {
   if (!val) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     String(val).trim()
+  );
+}
+
+function isNamaAyahNotNullViolation(
+  err?: { code?: string; message?: string } | null
+): boolean {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    err.code === '23502' ||
+    (msg.includes('nama_ayah') && msg.includes('null'))
   );
 }
 
@@ -1009,15 +1024,23 @@ export class AppDataStore {
             nama: cleanNama,
             tanggal_lahir: cleanTgl,
             alamat: String(s.alamat || '-').trim(),
-            nama_ayah: String(s.nama_ayah || '-').trim(),
-            nama_ibu: String(s.nama_ibu || '-').trim(),
+            nama_ayah: normalizeOptionalText(s.nama_ayah) || null,
+            nama_ibu: normalizeOptionalText(s.nama_ibu) || '-',
             lembaga_id: targetLemId,
           });
         }
 
         for (let i = 0; i < siswaToInsert.length; i += 200) {
           const chunk = siswaToInsert.slice(i, i + 200);
-          const { error: insSisErr } = await supabase.from('siswa').insert(chunk);
+          let { error: insSisErr } = await supabase.from('siswa').insert(chunk);
+          if (insSisErr && isNamaAyahNotNullViolation(insSisErr)) {
+            const retryChunk = chunk.map((item) => ({
+              ...item,
+              nama_ayah: item.nama_ayah ?? '',
+            }));
+            const retry = await supabase.from('siswa').insert(retryChunk);
+            insSisErr = retry.error;
+          }
           if (!insSisErr) {
             summary.migratedSiswa += chunk.length;
           }
@@ -1362,7 +1385,7 @@ export class AppDataStore {
               nama: String(row.nama || ''),
               tanggal_lahir: String(row.tanggal_lahir || ''),
               alamat: row.alamat || '',
-              nama_ayah: row.nama_ayah || '',
+              nama_ayah: normalizeOptionalText(row.nama_ayah) || null,
               nama_ibu: row.nama_ibu || '',
               lembaga_id: lemId,
               lembaga_nama: row.lembaga?.nama || lem?.nama || '',
@@ -2092,8 +2115,8 @@ export class AppDataStore {
           s.nama.toLowerCase().includes(q) ||
           (s.nisn && s.nisn.includes(q)) ||
           s.alamat.toLowerCase().includes(q) ||
-          s.nama_ayah.toLowerCase().includes(q) ||
-          s.nama_ibu.toLowerCase().includes(q)
+          (s.nama_ayah ?? '').toLowerCase().includes(q) ||
+          (s.nama_ibu ?? '').toLowerCase().includes(q)
       );
     }
 
@@ -2153,6 +2176,12 @@ export class AppDataStore {
   ): Promise<Siswa> {
     const resolvedLem = await this.resolveTargetLembaga(data.lembaga_id, user);
     const nowIso = new Date().toISOString();
+    const cleanNamaAyah = normalizeOptionalText(data.nama_ayah);
+    const cleanNamaIbu = normalizeOptionalText(data.nama_ibu);
+
+    if (!cleanNamaIbu) {
+      throw new Error('Nama Ibu wajib diisi.');
+    }
 
     if (isSupabaseConfigured()) {
       const supabase = createClient();
@@ -2166,17 +2195,27 @@ export class AppDataStore {
           nama: (data.nama || '').trim(),
           tanggal_lahir: data.tanggal_lahir || '',
           alamat: (data.alamat || '').trim(),
-          nama_ayah: (data.nama_ayah || '').trim(),
-          nama_ibu: (data.nama_ibu || '').trim(),
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
           lembaga_id: resolvedLem.id,
           updated_at: nowIso,
         };
-        const { data: updatedRow, error } = await supabase
+        let { data: updatedRow, error } = await supabase
           .from('siswa')
           .update(updatePayload)
           .eq('id', targetId)
           .select()
           .single();
+        if (error && !cleanNamaAyah && isNamaAyahNotNullViolation(error)) {
+          const retry = await supabase
+            .from('siswa')
+            .update({ ...updatePayload, nama_ayah: '' })
+            .eq('id', targetId)
+            .select()
+            .single();
+          updatedRow = retry.data;
+          error = retry.error;
+        }
         if (error || !updatedRow) {
           throw new Error(error?.message || 'Gagal memperbarui data peserta didik di Supabase.');
         }
@@ -2188,15 +2227,24 @@ export class AppDataStore {
           nama: (data.nama || '').trim(),
           tanggal_lahir: data.tanggal_lahir || '',
           alamat: (data.alamat || '').trim(),
-          nama_ayah: (data.nama_ayah || '').trim(),
-          nama_ibu: (data.nama_ibu || '').trim(),
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
           lembaga_id: resolvedLem.id,
         };
-        const { data: insertedRow, error } = await supabase
+        let { data: insertedRow, error } = await supabase
           .from('siswa')
           .insert(insertPayload)
           .select()
           .single();
+        if (error && !cleanNamaAyah && isNamaAyahNotNullViolation(error)) {
+          const retry = await supabase
+            .from('siswa')
+            .insert({ ...insertPayload, nama_ayah: '' })
+            .select()
+            .single();
+          insertedRow = retry.data;
+          error = retry.error;
+        }
         if (error || !insertedRow) {
           throw new Error(error?.message || 'Gagal menyimpan peserta didik baru ke Supabase.');
         }
@@ -2210,8 +2258,8 @@ export class AppDataStore {
         nama: savedRow.nama ?? data.nama ?? '',
         tanggal_lahir: savedRow.tanggal_lahir ?? data.tanggal_lahir ?? '',
         alamat: savedRow.alamat ?? data.alamat ?? '',
-        nama_ayah: savedRow.nama_ayah ?? data.nama_ayah ?? '',
-        nama_ibu: savedRow.nama_ibu ?? data.nama_ibu ?? '',
+        nama_ayah: normalizeOptionalText(savedRow.nama_ayah) || null,
+        nama_ibu: savedRow.nama_ibu ?? cleanNamaIbu,
         lembaga_id: resolvedLem.id,
         lembaga_nama: resolvedLem.nama,
         jenjang: resolvedLem.jenjang,
@@ -2246,6 +2294,8 @@ export class AppDataStore {
         list[idx] = {
           ...list[idx],
           ...data,
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
           lembaga_id: resolvedLem.id,
           lembaga_nama: resolvedLem.nama,
           jenjang: resolvedLem.jenjang,
@@ -2269,8 +2319,8 @@ export class AppDataStore {
       nama: (data.nama || '').trim(),
       tanggal_lahir: data.tanggal_lahir || '',
       alamat: (data.alamat || '').trim(),
-      nama_ayah: (data.nama_ayah || '').trim(),
-      nama_ibu: (data.nama_ibu || '').trim(),
+      nama_ayah: cleanNamaAyah || null,
+      nama_ibu: cleanNamaIbu,
       lembaga_id: resolvedLem.id,
       lembaga_nama: resolvedLem.nama,
       jenjang: resolvedLem.jenjang,
@@ -2942,6 +2992,9 @@ export class AppDataStore {
               )
             : undefined;
 
+        const cleanNamaAyah = normalizeOptionalText(row.nama_ayah);
+        const cleanNamaIbu = normalizeOptionalText(row.nama_ibu);
+
         if (match) {
           toUpdate.push({
             id: match.id,
@@ -2950,8 +3003,8 @@ export class AppDataStore {
               nama: cleanNama,
               tanggal_lahir: cleanTgl,
               alamat: String(row.alamat || '').trim(),
-              nama_ayah: String(row.nama_ayah || '').trim(),
-              nama_ibu: String(row.nama_ibu || '').trim(),
+              nama_ayah: cleanNamaAyah || null,
+              nama_ibu: cleanNamaIbu,
               updated_at: nowIso,
             },
           });
@@ -2965,8 +3018,8 @@ export class AppDataStore {
             nama: cleanNama,
             tanggal_lahir: cleanTgl,
             alamat: String(row.alamat || '').trim(),
-            nama_ayah: String(row.nama_ayah || '').trim(),
-            nama_ibu: String(row.nama_ibu || '').trim(),
+            nama_ayah: cleanNamaAyah || null,
+            nama_ibu: cleanNamaIbu,
             lembaga_id: lem.id,
           });
           insertedCount++;
@@ -2976,9 +3029,16 @@ export class AppDataStore {
       for (let i = 0; i < toUpdate.length; i += 20) {
         const chunk = toUpdate.slice(i, i + 20);
         const results = await Promise.all(
-          chunk.map((item) =>
-            supabase.from('siswa').update(item.payload).eq('id', item.id)
-          )
+          chunk.map(async (item) => {
+            const res = await supabase.from('siswa').update(item.payload).eq('id', item.id);
+            if (res.error && isNamaAyahNotNullViolation(res.error)) {
+              return supabase
+                .from('siswa')
+                .update({ ...item.payload, nama_ayah: item.payload.nama_ayah ?? '' })
+                .eq('id', item.id);
+            }
+            return res;
+          })
         );
         const failed = results.find((res) => res.error);
         if (failed?.error) {
@@ -2988,7 +3048,15 @@ export class AppDataStore {
 
       for (let i = 0; i < toInsert.length; i += 200) {
         const chunk = toInsert.slice(i, i + 200);
-        const { error: insertErr } = await supabase.from('siswa').insert(chunk);
+        let { error: insertErr } = await supabase.from('siswa').insert(chunk);
+        if (insertErr && isNamaAyahNotNullViolation(insertErr)) {
+          const retryChunk = chunk.map((item) => ({
+            ...item,
+            nama_ayah: item.nama_ayah ?? '',
+          }));
+          const retry = await supabase.from('siswa').insert(retryChunk);
+          insertErr = retry.error;
+        }
         if (insertErr) {
           throw new Error(`Gagal mengunggah batch siswa ke Supabase: ${insertErr.message}`);
         }
@@ -3064,6 +3132,9 @@ export class AppDataStore {
         }
       }
 
+      const cleanNamaAyah = normalizeOptionalText(row.nama_ayah);
+      const cleanNamaIbu = normalizeOptionalText(row.nama_ibu);
+
       if (existingIdx !== -1) {
         list[existingIdx] = {
           ...list[existingIdx],
@@ -3071,8 +3142,8 @@ export class AppDataStore {
           nama: cleanNama,
           tanggal_lahir: cleanTgl,
           alamat: row.alamat,
-          nama_ayah: row.nama_ayah,
-          nama_ibu: row.nama_ibu,
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
           updated_at: nowIso,
         };
         updatedCount++;
@@ -3086,8 +3157,8 @@ export class AppDataStore {
           nama: cleanNama,
           tanggal_lahir: cleanTgl,
           alamat: row.alamat,
-          nama_ayah: row.nama_ayah,
-          nama_ibu: row.nama_ibu,
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
           lembaga_id: lem.id,
           lembaga_nama: lem.nama,
           jenjang: lem.jenjang,

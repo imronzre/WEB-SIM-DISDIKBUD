@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { normalizeOptionalText } from '@/lib/excel';
 
 export async function GET(req: NextRequest) {
   try {
@@ -76,44 +77,86 @@ async function syncLembagaTotalSiswa(
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const cleanNamaAyah = normalizeOptionalText(body.nama_ayah);
+    const cleanNamaIbu = normalizeOptionalText(body.nama_ibu);
+    if (!cleanNamaIbu) {
+      return NextResponse.json(
+        { error: 'Nama Ibu wajib diisi.' },
+        { status: 400 }
+      );
+    }
+
     const supabase = await createServerSupabaseClient();
 
     if (body.id) {
       // Update
-      const { data, error } = await supabase
+      const updatePayload = {
+        nisn: body.nisn || null,
+        nama: body.nama,
+        tanggal_lahir: body.tanggal_lahir,
+        alamat: body.alamat,
+        nama_ayah: cleanNamaAyah || null,
+        nama_ibu: cleanNamaIbu,
+        lembaga_id: body.lembaga_id,
+        updated_at: new Date().toISOString(),
+      };
+      let { data, error } = await supabase
         .from('siswa')
-        .update({
-          nisn: body.nisn || null,
-          nama: body.nama,
-          tanggal_lahir: body.tanggal_lahir,
-          alamat: body.alamat,
-          nama_ayah: body.nama_ayah,
-          nama_ibu: body.nama_ibu,
-          lembaga_id: body.lembaga_id,
-          updated_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq('id', body.id)
         .select()
         .single();
+
+      if (
+        error &&
+        !cleanNamaAyah &&
+        (error.code === '23502' ||
+          error.message.toLowerCase().includes('nama_ayah'))
+      ) {
+        const retry = await supabase
+          .from('siswa')
+          .update({ ...updatePayload, nama_ayah: '' })
+          .eq('id', body.id)
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       await syncLembagaTotalSiswa(supabase, body.lembaga_id);
       return NextResponse.json({ data });
     } else {
       // Insert
-      const { data, error } = await supabase
+      const insertPayload = {
+        nisn: body.nisn || null,
+        nama: body.nama,
+        tanggal_lahir: body.tanggal_lahir,
+        alamat: body.alamat,
+        nama_ayah: cleanNamaAyah || null,
+        nama_ibu: cleanNamaIbu,
+        lembaga_id: body.lembaga_id,
+      };
+      let { data, error } = await supabase
         .from('siswa')
-        .insert({
-          nisn: body.nisn || null,
-          nama: body.nama,
-          tanggal_lahir: body.tanggal_lahir,
-          alamat: body.alamat,
-          nama_ayah: body.nama_ayah,
-          nama_ibu: body.nama_ibu,
-          lembaga_id: body.lembaga_id,
-        })
+        .insert(insertPayload)
         .select()
         .single();
+
+      if (
+        error &&
+        !cleanNamaAyah &&
+        (error.code === '23502' ||
+          error.message.toLowerCase().includes('nama_ayah'))
+      ) {
+        const retry = await supabase
+          .from('siswa')
+          .insert({ ...insertPayload, nama_ayah: '' })
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       await syncLembagaTotalSiswa(supabase, body.lembaga_id);

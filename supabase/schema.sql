@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS public.siswa (
     nama VARCHAR(255) NOT NULL,
     tanggal_lahir DATE NOT NULL,
     alamat TEXT NOT NULL,
-    nama_ayah VARCHAR(255) NOT NULL,
+    nama_ayah VARCHAR(255),
     nama_ibu VARCHAR(255) NOT NULL,
     lembaga_id UUID NOT NULL REFERENCES public.lembaga(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ DEFAULT NOW(),

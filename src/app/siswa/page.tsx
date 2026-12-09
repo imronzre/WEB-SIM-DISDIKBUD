@@ -40,6 +40,7 @@ import {
   generateStudentTemplate,
   parseAndValidateExcel,
   generateErrorReport,
+  normalizeOptionalText,
 } from '@/lib/excel';
 
 const VALID_JENJANG = ['TK', 'PAUD', 'POSYANDU', 'KB', 'SPS', 'TPA'];
@@ -459,8 +460,8 @@ function SiswaContent() {
     setFormNama(s.nama);
     setFormTanggalLahir(s.tanggal_lahir);
     setFormAlamat(s.alamat);
-    setFormNamaAyah(s.nama_ayah);
-    setFormNamaIbu(s.nama_ibu);
+    setFormNamaAyah(s.nama_ayah || '');
+    setFormNamaIbu(s.nama_ibu || '');
     setFormLembagaId(
       role === 'operator_sekolah' && effectiveOperatorLembagaId
         ? String(effectiveOperatorLembagaId)
@@ -479,6 +480,9 @@ function SiswaContent() {
         ? String(effectiveOperatorLembagaId)
         : formLembagaId;
 
+    const cleanNamaAyah = normalizeOptionalText(formNamaAyah);
+    const cleanNamaIbu = normalizeOptionalText(formNamaIbu);
+
     if (!targetLembagaId) {
       setFormError('Akun Anda belum terhubung dengan lembaga sekolah.');
       return;
@@ -495,8 +499,8 @@ function SiswaContent() {
       setFormError('Alamat tempat tinggal wajib diisi.');
       return;
     }
-    if (!formNamaAyah.trim() || !formNamaIbu.trim()) {
-      setFormError('Nama Ayah dan Nama Ibu wajib diisi.');
+    if (!cleanNamaIbu) {
+      setFormError('Nama Ibu wajib diisi.');
       return;
     }
     if (formNisn.trim() && formNisn.trim().length !== 10) {
@@ -513,8 +517,8 @@ function SiswaContent() {
           nama: formNama.trim(),
           tanggal_lahir: formTanggalLahir,
           alamat: formAlamat.trim(),
-          nama_ayah: formNamaAyah.trim(),
-          nama_ibu: formNamaIbu.trim(),
+          nama_ayah: cleanNamaAyah || null,
+          nama_ibu: cleanNamaIbu,
           lembaga_id: targetLembagaId,
         },
         currentUser
@@ -876,10 +880,10 @@ function SiswaContent() {
                         </td>
                         <td className="py-3 px-4">
                           <p className="text-slate-800 font-medium">
-                            Ayah: {s.nama_ayah}
+                            Ayah: {s.nama_ayah || '-'}
                           </p>
                           <p className="text-slate-500 text-[11px]">
-                            Ibu: {s.nama_ibu}
+                            Ibu: {s.nama_ibu || '-'}
                           </p>
                         </td>
                         <td className="py-3 px-4">
@@ -1327,14 +1331,13 @@ function SiswaContent() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Nama Ayah Kandung *
+                Nama Ayah Kandung (Opsional)
               </label>
               <input
                 type="text"
-                required
                 value={formNamaAyah}
                 onChange={(e) => setFormNamaAyah(e.target.value)}
-                placeholder="Nama Ayah"
+                placeholder="Kosongkan atau '-' jika belum ada"
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
               />
             </div>
