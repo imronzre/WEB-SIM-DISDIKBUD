@@ -1,11 +1,191 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+    AdminSupabaseClient,
     toValidUuid,
+    isValidEmail,
     getAdminClient,
     getAnonClient,
     listAllAuthUsers,
     deleteUserAccountEverywhere,
 } from '@/lib/supabase/admin';
+import { normalizeRole } from '@/lib/types';
+
+async function resolveAccountScope(
+    supabaseAdmin: AdminSupabaseClient,
+    input: {
+        role?: unknown;
+        kecamatan_id?: unknown;
+        kecamatan_nama?: unknown;
+        lembaga_id?: unknown;
+        lembaga_nama?: unknown;
+        jenjang?: unknown;
+    }
+) {
+    const normalizedRole = normalizeRole(String(input.role || 'operator_sekolah'));
+
+    if (normalizedRole === 'admin_dinas') {
+        return {
+            role: normalizedRole,
+            kecamatan_id: null as string | null,
+            kecamatan_nama: null as string | null,
+            lembaga_id: null as string | null,
+            lembaga_nama: null as string | null,
+        };
+    }
+
+    let resolvedKecUuid = toValidUuid(input.kecamatan_id);
+    let resolvedKecNama =
+        typeof input.kecamatan_nama === 'string' && input.kecamatan_nama.trim()
+            ? input.kecamatan_nama.trim()
+            : null;
+
+    if (!resolvedKecUuid) {
+        const { data: allKec } = await supabaseAdmin
+            .from('kecamatan')
+            .select('id, nama');
+        const slug = String(input.kecamatan_id || input.kecamatan_nama || '')
+            .trim()
+            .toLowerCase()
+            .replace(/^kec\.?\s*/i, '')
+            .replace(/^kec-/i, '')
+            .replace(/[^a-z0-9]/g, '');
+        const matchedKec = (allKec || []).find(
+            (k) =>
+                String(k.nama || '')
+                    .trim()
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, '') === slug
+        );
+        if (matchedKec?.id) {
+            resolvedKecUuid = String(matchedKec.id);
+            resolvedKecNama = String(matchedKec.nama);
+        }
+    }
+
+    if (normalizedRole === 'admin_kecamatan') {
+        if (resolvedKecUuid && !resolvedKecNama) {
+            const { data: kecRow } = await supabaseAdmin
+                .from('kecamatan')
+                .select('nama')
+                .eq('id', resolvedKecUuid)
+                .maybeSingle();
+            if (kecRow?.nama) resolvedKecNama = String(kecRow.nama);
+        }
+        return {
+            role: normalizedRole,
+            kecamatan_id: resolvedKecUuid,
+            kecamatan_nama: resolvedKecNama,
+            lembaga_id: null as string | null,
+            lembaga_nama: null as string | null,
+        };
+    }
+
+    let resolvedLemUuid = toValidUuid(input.lembaga_id);
+    let resolvedLemNama =
+        typeof input.lembaga_nama === 'string' && input.lembaga_nama.trim()
+            ? input.lembaga_nama.trim()
+            : null;
+
+    if (resolvedLemUuid) {
+        const { data: dbLem } = await supabaseAdmin
+            .from('lembaga')
+            .select('id, nama, kecamatan_id, kecamatan:kecamatan_id (nama)')
+            .eq('id', resolvedLemUuid)
+            .maybeSingle();
+
+        if (dbLem?.id) {
+            resolvedLemUuid = String(dbLem.id);
+            resolvedLemNama = String(dbLem.nama || resolvedLemNama || '');
+            if (dbLem.kecamatan_id && toValidUuid(dbLem.kecamatan_id)) {
+                resolvedKecUuid = String(dbLem.kecamatan_id);
+            }
+            const kecRel = dbLem.kecamatan as { nama?: string } | { nama?: string }[] | null;
+            const kecRelNama = Array.isArray(kecRel) ? kecRel[0]?.nama : kecRel?.nama;
+            if (kecRelNama) {
+                resolvedKecNama = String(kecRelNama);
+            }
+        }
+    }
+
+    if (!resolvedLemUuid && resolvedLemNama && resolvedKecUuid) {
+        const { data: existingLem } = await supabaseAdmin
+            .from('lembaga')
+            .select('id, nama')
+            .eq('kecamatan_id', resolvedKecUuid)
+            .ilike('nama', resolvedLemNama)
+            .limit(1);
+
+        if (Array.isArray(existingLem) && existingLem.length > 0 && existingLem[0]?.id) {
+            resolvedLemUuid = String(existingLem[0].id);
+            resolvedLemNama = String(existingLem[0].nama || resolvedLemNama);
+        } else {
+            const upper = resolvedLemNama.toUpperCase();
+            const explicitJenjang =
+                typeof input.jenjang === 'string' &&
+                ['TK', 'PAUD', 'Posyandu', 'KB', 'SPS', 'TPA'].includes(input.jenjang)
+                    ? input.jenjang
+                    : null;
+            const inferredJenjang =
+                explicitJenjang ||
+                (upper.includes('POSYANDU') || upper.includes('SPS')
+                    ? 'Posyandu'
+                    : upper.includes('PAUD') ||
+                        upper.includes('KB ') ||
+                        upper.startsWith('KB') ||
+                        upper.includes('KELOMPOK BERMAIN')
+                      ? 'PAUD'
+                      : 'TK');
+            let { data: createdLem, error: createLemErr } = await supabaseAdmin
+                .from('lembaga')
+                .insert({
+                    nama: resolvedLemNama,
+                    jenjang: inferredJenjang,
+                    kecamatan_id: resolvedKecUuid,
+                    desa: '-',
+                    alamat: '-',
+                    status: 'Swasta',
+                    aktif: true,
+                })
+                .select('id')
+                .single();
+
+            if (createLemErr && !createdLem) {
+                const fallbackJenjang =
+                    inferredJenjang === 'KB'
+                        ? 'PAUD'
+                        : inferredJenjang === 'SPS'
+                          ? 'Posyandu'
+                          : 'TK';
+                const retry = await supabaseAdmin
+                    .from('lembaga')
+                    .insert({
+                        nama: resolvedLemNama,
+                        jenjang: fallbackJenjang,
+                        kecamatan_id: resolvedKecUuid,
+                        desa: '-',
+                        alamat: '-',
+                        status: 'Swasta',
+                        aktif: true,
+                    })
+                    .select('id')
+                    .single();
+                createdLem = retry.data;
+            }
+
+            if (createdLem?.id) {
+                resolvedLemUuid = String(createdLem.id);
+            }
+        }
+    }
+
+    return {
+        role: normalizedRole,
+        kecamatan_id: resolvedKecUuid,
+        kecamatan_nama: resolvedKecNama,
+        lembaga_id: resolvedLemUuid,
+        lembaga_nama: resolvedLemNama,
+    };
+}
 
 export async function GET() {
     try {
@@ -27,6 +207,7 @@ export async function GET() {
         kecamatan_id,
         lembaga_id,
         password_status,
+        aktif,
         created_at,
         kecamatan:kecamatan_id (nama),
         lembaga:lembaga_id (nama, kecamatan_id)
@@ -35,12 +216,33 @@ export async function GET() {
 
         let profileRows: Record<string, unknown>[] = [];
         let hasPasswordStatusCol = true;
+        let hasAktifCol = true;
 
         if (withStatusQuery.error) {
-            hasPasswordStatusCol = false;
-            const fallbackQuery = await supabaseAdmin
+            hasAktifCol = false;
+            const statusOnlyQuery = await supabaseAdmin
                 .from('profiles')
                 .select(`
+          id,
+          email,
+          nama,
+          role,
+          kecamatan_id,
+          lembaga_id,
+          password_status,
+          created_at,
+          kecamatan:kecamatan_id (nama),
+          lembaga:lembaga_id (nama, kecamatan_id)
+        `)
+                .order('created_at', { ascending: false });
+
+            if (!statusOnlyQuery.error) {
+                profileRows = (statusOnlyQuery.data || []) as Record<string, unknown>[];
+            } else {
+                hasPasswordStatusCol = false;
+                const fallbackQuery = await supabaseAdmin
+                    .from('profiles')
+                    .select(`
           id,
           email,
           nama,
@@ -51,12 +253,13 @@ export async function GET() {
           kecamatan:kecamatan_id (nama),
           lembaga:lembaga_id (nama, kecamatan_id)
         `)
-                .order('created_at', { ascending: false });
+                    .order('created_at', { ascending: false });
 
-            if (fallbackQuery.error) {
-                return NextResponse.json({ error: fallbackQuery.error.message }, { status: 400 });
+                if (fallbackQuery.error) {
+                    return NextResponse.json({ error: fallbackQuery.error.message }, { status: 400 });
+                }
+                profileRows = (fallbackQuery.data || []) as Record<string, unknown>[];
             }
-            profileRows = (fallbackQuery.data || []) as Record<string, unknown>[];
         } else {
             profileRows = (withStatusQuery.data || []) as Record<string, unknown>[];
         }
@@ -163,6 +366,18 @@ export async function GET() {
                       ? metaStatus
                       : 'default';
 
+            const isBanned = Boolean(
+                authUser?.banned_until &&
+                    new Date(authUser.banned_until).getTime() > Date.now()
+            );
+            const resolvedAktif = isBanned
+                ? false
+                : hasAktifCol && typeof row.aktif === 'boolean'
+                  ? row.aktif
+                  : meta.aktif === false
+                    ? false
+                    : true;
+
             return {
                 id,
                 email: authUser?.email || (typeof row.email === 'string' ? row.email : '') || '',
@@ -179,6 +394,7 @@ export async function GET() {
                     fallbackLemObj?.nama ||
                     (typeof meta.lembaga_nama === 'string' ? meta.lembaga_nama : null),
                 password_status: resolvedStatus,
+                aktif: resolvedAktif,
                 created_at: row.created_at ?? authUser?.created_at ?? new Date().toISOString(),
             };
         });
@@ -226,6 +442,13 @@ export async function POST(req: NextRequest) {
             );
         }
 
+        if (!isValidEmail(cleanEmail)) {
+            return NextResponse.json(
+                { error: 'Format email tidak valid.' },
+                { status: 400 }
+            );
+        }
+
         if (resolvedPassword.length < 6) {
             return NextResponse.json(
                 { error: 'Kata sandi minimal 6 karakter.' },
@@ -233,132 +456,14 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        let resolvedKecUuid = toValidUuid(kecamatan_id);
-        let resolvedKecNama =
-            typeof kecamatan_nama === 'string' && kecamatan_nama.trim()
-                ? kecamatan_nama.trim()
-                : null;
-
-        if (!resolvedKecUuid) {
-            const { data: allKec } = await supabaseAdmin
-                .from('kecamatan')
-                .select('id, nama');
-            const slug = String(kecamatan_id || kecamatan_nama || '')
-                .trim()
-                .toLowerCase()
-                .replace(/^kec\.?\s*/i, '')
-                .replace(/^kec-/i, '')
-                .replace(/[^a-z0-9]/g, '');
-            const matchedKec = (allKec || []).find(
-                (k) =>
-                    String(k.nama || '')
-                        .trim()
-                        .toLowerCase()
-                        .replace(/[^a-z0-9]/g, '') === slug
-            );
-            if (matchedKec?.id) {
-                resolvedKecUuid = String(matchedKec.id);
-                resolvedKecNama = String(matchedKec.nama);
-            }
-        }
-
-        let resolvedLemUuid = role === 'operator_sekolah' ? toValidUuid(lembaga_id) : null;
-        let resolvedLemNama =
-            role === 'operator_sekolah' && typeof lembaga_nama === 'string' && lembaga_nama.trim()
-                ? lembaga_nama.trim()
-                : null;
-
-        if (role === 'operator_sekolah' && resolvedLemUuid) {
-            const { data: dbLem } = await supabaseAdmin
-                .from('lembaga')
-                .select('id, nama, kecamatan_id, kecamatan:kecamatan_id (nama)')
-                .eq('id', resolvedLemUuid)
-                .maybeSingle();
-
-            if (dbLem?.id) {
-                resolvedLemUuid = String(dbLem.id);
-                resolvedLemNama = String(dbLem.nama || resolvedLemNama || '');
-                if (dbLem.kecamatan_id && toValidUuid(dbLem.kecamatan_id)) {
-                    resolvedKecUuid = String(dbLem.kecamatan_id);
-                }
-                const kecRel = dbLem.kecamatan as { nama?: string } | { nama?: string }[] | null;
-                const kecRelNama = Array.isArray(kecRel) ? kecRel[0]?.nama : kecRel?.nama;
-                if (kecRelNama) {
-                    resolvedKecNama = String(kecRelNama);
-                }
-            }
-        }
-
-        if (role === 'operator_sekolah' && !resolvedLemUuid && resolvedLemNama && resolvedKecUuid) {
-            const { data: existingLem } = await supabaseAdmin
-                .from('lembaga')
-                .select('id, nama')
-                .eq('kecamatan_id', resolvedKecUuid)
-                .ilike('nama', resolvedLemNama)
-                .limit(1);
-
-            if (Array.isArray(existingLem) && existingLem.length > 0 && existingLem[0]?.id) {
-                resolvedLemUuid = String(existingLem[0].id);
-                resolvedLemNama = String(existingLem[0].nama || resolvedLemNama);
-            } else {
-                const upper = resolvedLemNama.toUpperCase();
-                const explicitJenjang =
-                    typeof jenjang === 'string' &&
-                    ['TK', 'PAUD', 'Posyandu', 'KB', 'SPS', 'TPA'].includes(jenjang)
-                        ? jenjang
-                        : null;
-                const inferredJenjang =
-                    explicitJenjang ||
-                    (upper.includes('POSYANDU') || upper.includes('SPS')
-                        ? 'Posyandu'
-                        : upper.includes('PAUD') ||
-                            upper.includes('KB ') ||
-                            upper.startsWith('KB') ||
-                            upper.includes('KELOMPOK BERMAIN')
-                          ? 'PAUD'
-                          : 'TK');
-                let { data: createdLem, error: createLemErr } = await supabaseAdmin
-                    .from('lembaga')
-                    .insert({
-                        nama: resolvedLemNama,
-                        jenjang: inferredJenjang,
-                        kecamatan_id: resolvedKecUuid,
-                        desa: '-',
-                        alamat: '-',
-                        status: 'Swasta',
-                        aktif: true,
-                    })
-                    .select('id')
-                    .single();
-
-                if (createLemErr && !createdLem) {
-                    const fallbackJenjang =
-                        inferredJenjang === 'KB'
-                            ? 'PAUD'
-                            : inferredJenjang === 'SPS'
-                              ? 'Posyandu'
-                              : 'TK';
-                    const retry = await supabaseAdmin
-                        .from('lembaga')
-                        .insert({
-                            nama: resolvedLemNama,
-                            jenjang: fallbackJenjang,
-                            kecamatan_id: resolvedKecUuid,
-                            desa: '-',
-                            alamat: '-',
-                            status: 'Swasta',
-                            aktif: true,
-                        })
-                        .select('id')
-                        .single();
-                    createdLem = retry.data;
-                }
-
-                if (createdLem?.id) {
-                    resolvedLemUuid = String(createdLem.id);
-                }
-            }
-        }
+        const scope = await resolveAccountScope(supabaseAdmin, {
+            role,
+            kecamatan_id,
+            kecamatan_nama,
+            lembaga_id,
+            lembaga_nama,
+            jenjang,
+        });
 
         const passwordStatus = resolvedPassword === '123456' ? 'default' : 'changed';
 
@@ -369,12 +474,13 @@ export async function POST(req: NextRequest) {
                 email_confirm: true,
                 user_metadata: {
                     nama: cleanNama,
-                    role,
+                    role: scope.role,
                     password_status: passwordStatus,
-                    kecamatan_id: resolvedKecUuid,
-                    kecamatan_nama: resolvedKecNama,
-                    lembaga_id: resolvedLemUuid,
-                    lembaga_nama: resolvedLemNama,
+                    aktif: true,
+                    kecamatan_id: scope.kecamatan_id,
+                    kecamatan_nama: scope.kecamatan_nama,
+                    lembaga_id: scope.lembaga_id,
+                    lembaga_nama: scope.lembaga_nama,
                 },
             });
 
@@ -389,10 +495,11 @@ export async function POST(req: NextRequest) {
             id: created.user.id,
             email: cleanEmail,
             nama: cleanNama,
-            role,
-            kecamatan_id: resolvedKecUuid,
-            lembaga_id: resolvedLemUuid,
+            role: scope.role,
+            kecamatan_id: scope.kecamatan_id,
+            lembaga_id: scope.lembaga_id,
             password_status: passwordStatus,
+            aktif: true,
         };
 
         const { error: profileErr } = await supabaseAdmin
@@ -406,9 +513,9 @@ export async function POST(req: NextRequest) {
                     id: created.user.id,
                     email: cleanEmail,
                     nama: cleanNama,
-                    role,
-                    kecamatan_id: resolvedKecUuid,
-                    lembaga_id: resolvedLemUuid,
+                    role: scope.role,
+                    kecamatan_id: scope.kecamatan_id,
+                    lembaga_id: scope.lembaga_id,
                 });
 
             if (fallbackProfileErr) {
@@ -419,10 +526,174 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
             id: created.user.id,
             password_status: passwordStatus,
-            kecamatan_id: resolvedKecUuid,
-            kecamatan_nama: resolvedKecNama,
-            lembaga_id: resolvedLemUuid,
-            lembaga_nama: resolvedLemNama,
+            aktif: true,
+            kecamatan_id: scope.kecamatan_id,
+            kecamatan_nama: scope.kecamatan_nama,
+            lembaga_id: scope.lembaga_id,
+            lembaga_nama: scope.lembaga_nama,
+        });
+    } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : 'Terjadi kesalahan server.';
+        return NextResponse.json({ error: msg }, { status: 500 });
+    }
+}
+
+export async function PUT(req: NextRequest) {
+    try {
+        const supabaseAdmin = getAdminClient();
+        if (!supabaseAdmin) {
+            return NextResponse.json(
+                { error: 'SUPABASE_SERVICE_ROLE_KEY belum diatur di environment.' },
+                { status: 500 }
+            );
+        }
+
+        const body = await req.json().catch(() => ({}));
+        const cleanId = toValidUuid(body?.id);
+        const requesterId = toValidUuid(body?.requesterId);
+        const cleanNama = typeof body?.nama === 'string' ? body.nama.trim() : '';
+        const cleanEmail =
+            typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const nextAktif = body?.aktif !== false;
+
+        if (!cleanId) {
+            return NextResponse.json(
+                { error: 'ID akun tidak valid untuk diperbarui di server.' },
+                { status: 400 }
+            );
+        }
+        if (!cleanNama) {
+            return NextResponse.json(
+                { error: 'Nama lengkap wajib diisi.' },
+                { status: 400 }
+            );
+        }
+        if (!cleanEmail || !isValidEmail(cleanEmail)) {
+            return NextResponse.json(
+                { error: 'Format email tidak valid.' },
+                { status: 400 }
+            );
+        }
+
+        const scope = await resolveAccountScope(supabaseAdmin, {
+            role: body?.role,
+            kecamatan_id: body?.kecamatan_id,
+            kecamatan_nama: body?.kecamatan_nama,
+            lembaga_id: body?.lembaga_id,
+            lembaga_nama: body?.lembaga_nama,
+            jenjang: body?.jenjang,
+        });
+
+        if (requesterId && requesterId === cleanId) {
+            if (scope.role !== 'admin_dinas' || !nextAktif) {
+                return NextResponse.json(
+                    {
+                        error: 'Anda tidak dapat menurunkan peran atau menonaktifkan akun yang sedang login.',
+                    },
+                    { status: 400 }
+                );
+            }
+        }
+
+        if (scope.role === 'admin_kecamatan' && !scope.kecamatan_id) {
+            return NextResponse.json(
+                { error: 'Kecamatan wajib dipilih untuk peran Admin Kecamatan.' },
+                { status: 400 }
+            );
+        }
+
+        if (
+            scope.role === 'operator_sekolah' &&
+            (!scope.lembaga_id || !scope.kecamatan_id)
+        ) {
+            return NextResponse.json(
+                {
+                    error: 'Lembaga / sekolah dan kecamatan wajib terhubung untuk peran Operator Sekolah.',
+                },
+                { status: 400 }
+            );
+        }
+
+        const allAuthUsers = await listAllAuthUsers(supabaseAdmin);
+        const emailConflict = allAuthUsers.find(
+            (u) =>
+                String(u.id) !== cleanId &&
+                String(u.email || '').trim().toLowerCase() === cleanEmail
+        );
+        if (emailConflict) {
+            return NextResponse.json(
+                { error: 'Email tersebut sudah digunakan oleh akun lain.' },
+                { status: 400 }
+            );
+        }
+
+        const existingAuth = allAuthUsers.find((u) => String(u.id) === cleanId);
+        const existingMeta = (existingAuth?.user_metadata || {}) as Record<string, unknown>;
+        const mergedMeta = {
+            ...existingMeta,
+            nama: cleanNama,
+            role: scope.role,
+            kecamatan_id: scope.kecamatan_id,
+            kecamatan_nama: scope.kecamatan_nama,
+            lembaga_id: scope.lembaga_id,
+            lembaga_nama: scope.lembaga_nama,
+            aktif: nextAktif,
+        };
+
+        const { error: authErr } = await supabaseAdmin.auth.admin.updateUserById(cleanId, {
+            email: cleanEmail,
+            email_confirm: true,
+            ban_duration: nextAktif ? 'none' : '876000h',
+            user_metadata: mergedMeta,
+        });
+
+        if (authErr) {
+            return NextResponse.json({ error: authErr.message }, { status: 400 });
+        }
+
+        const nowIso = new Date().toISOString();
+        const baseProfilePayload = {
+            id: cleanId,
+            email: cleanEmail,
+            nama: cleanNama,
+            role: scope.role,
+            kecamatan_id: scope.kecamatan_id,
+            lembaga_id: scope.lembaga_id,
+        };
+
+        const { error: profErr } = await supabaseAdmin
+            .from('profiles')
+            .upsert({
+                ...baseProfilePayload,
+                aktif: nextAktif,
+                updated_at: nowIso,
+            });
+
+        if (profErr) {
+            const { error: fallbackProfErr } = await supabaseAdmin
+                .from('profiles')
+                .upsert(baseProfilePayload);
+            if (fallbackProfErr) {
+                return NextResponse.json(
+                    { error: fallbackProfErr.message },
+                    { status: 400 }
+                );
+            }
+        }
+
+        return NextResponse.json({
+            ok: true,
+            user: {
+                id: cleanId,
+                nama: cleanNama,
+                email: cleanEmail,
+                role: scope.role,
+                kecamatan_id: scope.kecamatan_id,
+                kecamatan_nama: scope.kecamatan_nama,
+                lembaga_id: scope.lembaga_id,
+                lembaga_nama: scope.lembaga_nama,
+                aktif: nextAktif,
+            },
         });
     } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : 'Terjadi kesalahan server.';

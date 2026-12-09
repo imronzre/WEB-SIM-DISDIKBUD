@@ -51,6 +51,7 @@ export interface UserProfile {
   kecamatan_nama?: string | null;
   lembaga_id?: string | null;
   lembaga_nama?: string | null;
+  aktif?: boolean;
   created_at?: string;
 }
 

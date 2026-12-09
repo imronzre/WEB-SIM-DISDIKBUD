@@ -15,6 +15,7 @@ import {
   EyeOff,
   Download,
   Printer,
+  Pencil,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -33,6 +34,7 @@ import { formatDateIndo } from '@/lib/utils';
 
 const DEFAULT_PASSWORD = '123456';
 const DELETED_USERS_STORAGE_KEY = 'boyolali_deleted_users';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface ManagedUser extends UserProfile {
   password?: string;
@@ -201,13 +203,26 @@ export default function PenggunaPage() {
 
   // Modal, Loading & Notifikasi
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editTargetUser, setEditTargetUser] = useState<ManagedUser | null>(null);
   const [resetTargetUser, setResetTargetUser] = useState<ManagedUser | null>(null);
   const [deleteTargetUser, setDeleteTargetUser] = useState<ManagedUser | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [alertSuccess, setAlertSuccess] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Form Edit Akun
+  const [editNama, setEditNama] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editRole, setEditRole] = useState<'admin_dinas' | 'admin_kecamatan' | 'operator_sekolah'>('operator_sekolah');
+  const [editKecamatanId, setEditKecamatanId] = useState('');
+  const [editLembagaId, setEditLembagaId] = useState('');
+  const [editLembagaNama, setEditLembagaNama] = useState('');
+  const [editLembagaJenjang, setEditLembagaJenjang] = useState<Jenjang>('TK');
+  const [editAktif, setEditAktif] = useState<boolean>(true);
+  const [editError, setEditError] = useState('');
 
   // Form Buat Akun
   const [formNama, setFormNama] = useState('');
@@ -626,6 +641,264 @@ export default function PenggunaPage() {
     }
   };
 
+  const handleOpenEditModal = async (userItem: ManagedUser) => {
+    const uRole = normalizeRole(userItem.role);
+    const linkedLem = userItem.lembaga_id
+      ? lembagaList.find((l) => String(l.id) === String(userItem.lembaga_id))
+      : undefined;
+    const resolvedKecId =
+      userItem.kecamatan_id ||
+      linkedLem?.kecamatan_id ||
+      kecamatanList[0]?.id ||
+      '';
+
+    setEditTargetUser(userItem);
+    setEditNama(userItem.nama || '');
+    setEditEmail(userItem.email || '');
+    setEditRole(uRole);
+    setEditAktif(userItem.aktif !== false);
+    setEditKecamatanId(resolvedKecId ? String(resolvedKecId) : '');
+
+    if (linkedLem) {
+      setEditLembagaId(String(linkedLem.id));
+      setEditLembagaNama(linkedLem.nama);
+      setEditLembagaJenjang(linkedLem.jenjang || 'TK');
+    } else if (userItem.lembaga_nama) {
+      setEditLembagaId('__manual__');
+      setEditLembagaNama(userItem.lembaga_nama);
+      setEditLembagaJenjang('TK');
+    } else if (lembagaList[0]) {
+      setEditLembagaId(String(lembagaList[0].id));
+      setEditLembagaNama(lembagaList[0].nama);
+      setEditLembagaJenjang(lembagaList[0].jenjang || 'TK');
+    } else {
+      setEditLembagaId('__manual__');
+      setEditLembagaNama('');
+      setEditLembagaJenjang('TK');
+    }
+    setEditError('');
+
+    await AppDataStore.syncFromSupabase(true);
+    const freshKec = AppDataStore.getKecamatan();
+    const freshLem = AppDataStore.getLembagaList();
+    setKecamatanList(freshKec);
+    setLembagaList(freshLem);
+  };
+
+  const handleSelectEditLembagaOption = (val: string) => {
+    setEditLembagaId(val);
+    if (val === '__manual__') {
+      setEditLembagaNama('');
+      return;
+    }
+    const chosen = lembagaList.find((l) => String(l.id) === String(val));
+    if (chosen) {
+      setEditLembagaNama(chosen.nama);
+      setEditLembagaJenjang(chosen.jenjang || 'TK');
+      if (chosen.kecamatan_id) {
+        setEditKecamatanId(String(chosen.kecamatan_id));
+      }
+    }
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTargetUser) return;
+    setEditError('');
+
+    const cleanNama = editNama.trim();
+    const cleanEmail = editEmail.trim().toLowerCase();
+
+    if (!cleanNama) {
+      setEditError('Nama lengkap wajib diisi.');
+      return;
+    }
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+      setEditError('Format email tidak valid.');
+      return;
+    }
+
+    const isSelf = editTargetUser.id === currentUser.id;
+    if (isSelf && (editRole !== 'admin_dinas' || !editAktif)) {
+      setEditError(
+        'Anda tidak dapat mengubah peran atau menonaktifkan akun yang sedang login.'
+      );
+      return;
+    }
+
+    if (
+      usersList.some(
+        (u) =>
+          u.id !== editTargetUser.id &&
+          u.email.trim().toLowerCase() === cleanEmail
+      )
+    ) {
+      setEditError('Email tersebut sudah digunakan oleh akun lain.');
+      return;
+    }
+
+    const isManualLembaga = editLembagaId === '__manual__' || !editLembagaId;
+    const selectedExistingLembaga =
+      editRole === 'operator_sekolah' && !isManualLembaga
+        ? lembagaList.find((l) => String(l.id) === String(editLembagaId))
+        : undefined;
+    const cleanLembagaNama = selectedExistingLembaga
+      ? selectedExistingLembaga.nama.trim()
+      : editLembagaNama.trim();
+
+    let resolvedKecId: string | null = null;
+    let resolvedKecNama: string | null = null;
+    let resolvedLemId: string | null = null;
+    let resolvedLemNama: string | null = null;
+
+    if (editRole === 'admin_kecamatan') {
+      if (!editKecamatanId) {
+        setEditError('Kecamatan wajib dipilih untuk peran Admin Kecamatan.');
+        return;
+      }
+      const kecObj = kecamatanList.find(
+        (k) => String(k.id) === String(editKecamatanId)
+      );
+      resolvedKecId = editKecamatanId;
+      resolvedKecNama = kecObj?.nama || null;
+    } else if (editRole === 'operator_sekolah') {
+      const effectiveKecId = selectedExistingLembaga?.kecamatan_id
+        ? String(selectedExistingLembaga.kecamatan_id)
+        : editKecamatanId;
+      if (!effectiveKecId) {
+        setEditError('Kecamatan wajib dipilih.');
+        return;
+      }
+      if (!cleanLembagaNama) {
+        setEditError('Lembaga / sekolah wajib dipilih atau diisi.');
+        return;
+      }
+      const kecObj = kecamatanList.find(
+        (k) => String(k.id) === String(effectiveKecId)
+      );
+      resolvedKecId = effectiveKecId;
+      resolvedKecNama =
+        kecObj?.nama || selectedExistingLembaga?.kecamatan_nama || null;
+      resolvedLemNama = cleanLembagaNama;
+      resolvedLemId = selectedExistingLembaga?.id
+        ? String(selectedExistingLembaga.id)
+        : null;
+    }
+
+    setIsEditing(true);
+    try {
+      const usingSupabase = isSupabaseConfigured();
+      const isUuidTarget =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          String(editTargetUser.id || '').trim()
+        );
+
+      if (editRole === 'operator_sekolah' && !resolvedLemId && resolvedLemNama) {
+        const matchedExisting = lembagaList.find(
+          (l) =>
+            l.nama.trim().toLowerCase() === resolvedLemNama!.toLowerCase() &&
+            (!resolvedKecId || String(l.kecamatan_id || '') === resolvedKecId)
+        );
+        if (matchedExisting?.id) {
+          resolvedLemId = String(matchedExisting.id);
+        } else {
+          const createdLem = await AppDataStore.addLembaga({
+            nama: resolvedLemNama,
+            jenjang: editLembagaJenjang,
+            kecamatan_id: resolvedKecId,
+            kecamatan_nama: resolvedKecNama,
+          });
+          if (createdLem?.id) {
+            resolvedLemId = String(createdLem.id);
+            setLembagaList(AppDataStore.getLembagaList());
+          }
+        }
+      }
+
+      let apiUser: Partial<ManagedUser> | null = null;
+      if (usingSupabase && isUuidTarget) {
+        const res = await fetch('/api/pengguna', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: editTargetUser.id,
+            requesterId: currentUser.id,
+            nama: cleanNama,
+            email: cleanEmail,
+            role: editRole,
+            kecamatan_id: resolvedKecId,
+            kecamatan_nama: resolvedKecNama,
+            lembaga_id: resolvedLemId,
+            lembaga_nama: resolvedLemNama,
+            jenjang: selectedExistingLembaga?.jenjang || editLembagaJenjang,
+            aktif: editAktif,
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setEditError(data.error || 'Gagal memperbarui akun di Supabase.');
+          return;
+        }
+        apiUser = data.user || null;
+      }
+
+      const finalUserFields = {
+        nama: apiUser?.nama || cleanNama,
+        email: apiUser?.email || cleanEmail,
+        role: (apiUser?.role || editRole) as ManagedUser['role'],
+        kecamatan_id:
+          apiUser?.kecamatan_id !== undefined
+            ? apiUser.kecamatan_id
+            : resolvedKecId,
+        kecamatan_nama:
+          apiUser?.kecamatan_nama !== undefined
+            ? apiUser.kecamatan_nama
+            : resolvedKecNama,
+        lembaga_id:
+          apiUser?.lembaga_id !== undefined ? apiUser.lembaga_id : resolvedLemId,
+        lembaga_nama:
+          apiUser?.lembaga_nama !== undefined
+            ? apiUser.lembaga_nama
+            : resolvedLemNama,
+        aktif: apiUser?.aktif !== undefined ? apiUser.aktif : editAktif,
+      };
+
+      const updated = usersList.map((u) =>
+        u.id === editTargetUser.id ? { ...u, ...finalUserFields } : u
+      );
+      persistUsers(updated);
+
+      if (isSelf) {
+        await AppDataStore.setCurrentUser({
+          ...currentUser,
+          ...finalUserFields,
+        });
+        setCurrentUser((prev) => (prev ? { ...prev, ...finalUserFields } : prev));
+      }
+
+      await AppDataStore.addActivityLog(
+        'UBAH_AKUN',
+        `Mengubah akun ${finalUserFields.nama} (${finalUserFields.email}) • Peran: ${finalUserFields.role}${finalUserFields.lembaga_nama ? ` • ${finalUserFields.lembaga_nama}` : ''}${finalUserFields.kecamatan_nama ? ` Kec. ${finalUserFields.kecamatan_nama}` : ''} • Status: ${finalUserFields.aktif ? 'Aktif' : 'Nonaktif'}`,
+        currentUser
+      );
+
+      await AppDataStore.syncFromSupabase(true);
+      await loadData();
+
+      setEditTargetUser(null);
+      showToast(`Akun ${finalUserFields.nama} berhasil diperbarui.`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan saat memperbarui data akun.';
+      setEditError(msg);
+    } finally {
+      setIsEditing(false);
+    }
+  };
+
   const handleConfirmResetDefault = async () => {
     if (!resetTargetUser) return;
     setResetError('');
@@ -801,6 +1074,7 @@ export default function PenggunaPage() {
         (u.password_status || 'default') === 'default'
           ? `Default (${DEFAULT_PASSWORD})`
           : 'Sudah Diganti';
+      const statusAkun = u.aktif === false ? 'Nonaktif' : 'Aktif';
       return [
         idx + 1,
         u.nama || '-',
@@ -809,6 +1083,7 @@ export default function PenggunaPage() {
         resolvedLemNama,
         resolvedKecNama,
         statusSandi,
+        statusAkun,
         formatDateIndo(u.created_at) || '-',
       ];
     });
@@ -825,10 +1100,11 @@ export default function PenggunaPage() {
         'Lembaga',
         'Kecamatan',
         'Status Sandi',
+        'Status Akun',
         'Dibuat',
       ],
       rows,
-      colWidths: [6, 26, 30, 18, 28, 18, 18, 16],
+      colWidths: [6, 26, 30, 18, 28, 18, 18, 14, 16],
     });
   };
 
@@ -960,6 +1236,7 @@ export default function PenggunaPage() {
                 <th className="py-3 px-4">Peran</th>
                 <th className="py-3 px-4">Wilayah / Lembaga</th>
                 <th className="py-3 px-4">Sandi</th>
+                <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Dibuat</th>
                 <th className="py-3 px-4 text-center no-print">Aksi</th>
               </tr>
@@ -967,7 +1244,7 @@ export default function PenggunaPage() {
             <tbody className="divide-y divide-slate-100">
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400">
+                  <td colSpan={7} className="py-10 text-center text-slate-400">
                     Tidak ada data akun.
                   </td>
                 </tr>
@@ -1027,11 +1304,28 @@ export default function PenggunaPage() {
                           <Badge variant="info">Sudah Diganti</Badge>
                         )}
                       </td>
+                      <td className="py-3 px-4">
+                        {u.aktif === false ? (
+                          <Badge variant="danger">Nonaktif</Badge>
+                        ) : (
+                          <Badge variant="success">Aktif</Badge>
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-slate-500">
                         {formatDateIndo(u.created_at)}
                       </td>
                       <td className="py-3 px-4 no-print">
                         <div className="flex items-center justify-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-[11px] py-1"
+                            onClick={() => void handleOpenEditModal(u)}
+                            leftIcon={<Pencil className="w-3.5 h-3.5" />}
+                          >
+                            Edit
+                          </Button>
+
                           <Button
                             variant="outline"
                             size="sm"
@@ -1108,6 +1402,9 @@ export default function PenggunaPage() {
                     </td>
                     <td className="py-1.5 px-2">
                       {isDefaultPass ? DEFAULT_PASSWORD : 'Sudah Diganti'}
+                    </td>
+                    <td className="py-1.5 px-2">
+                      {u.aktif === false ? 'Nonaktif' : 'Aktif'}
                     </td>
                     <td className="py-1.5 px-2">
                       {formatDateIndo(u.created_at) || '-'}
@@ -1356,6 +1653,247 @@ export default function PenggunaPage() {
             </Button>
             <Button type="submit" variant="primary" size="sm" disabled={isSubmitting}>
               {isSubmitting ? 'Menyimpan...' : 'Simpan Akun'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Edit Akun */}
+      <Modal
+        isOpen={Boolean(editTargetUser)}
+        onClose={() => !isEditing && setEditTargetUser(null)}
+        title="Edit Data Akun"
+      >
+        <form onSubmit={handleSaveEditUser} className="space-y-4 text-xs">
+          {editError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700">
+              {editError}
+            </div>
+          )}
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Nama Lengkap *
+            </label>
+            <input
+              type="text"
+              required
+              value={editNama}
+              onChange={(e) => setEditNama(e.target.value)}
+              placeholder="Nama lengkap akun"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Email *
+            </label>
+            <input
+              type="email"
+              required
+              value={editEmail}
+              onChange={(e) => setEditEmail(e.target.value)}
+              placeholder="contoh: operator@boyolali.go.id"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Peran *
+              </label>
+              <select
+                value={editRole}
+                disabled={editTargetUser?.id === currentUser.id}
+                onChange={(e) => {
+                  const nextRole = e.target.value as
+                    | 'admin_dinas'
+                    | 'admin_kecamatan'
+                    | 'operator_sekolah';
+                  setEditRole(nextRole);
+                  if (
+                    nextRole === 'operator_sekolah' &&
+                    editLembagaId &&
+                    editLembagaId !== '__manual__'
+                  ) {
+                    const chosen = lembagaList.find(
+                      (l) => String(l.id) === String(editLembagaId)
+                    );
+                    if (chosen?.kecamatan_id) {
+                      setEditKecamatanId(String(chosen.kecamatan_id));
+                    }
+                  } else if (nextRole === 'admin_kecamatan' && !editKecamatanId && kecamatanList[0]) {
+                    setEditKecamatanId(String(kecamatanList[0].id));
+                  }
+                }}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+              >
+                <option value="admin_dinas">Admin Dinas</option>
+                <option value="admin_kecamatan">Admin Kecamatan</option>
+                <option value="operator_sekolah">Operator Sekolah</option>
+              </select>
+              {editTargetUser?.id === currentUser.id && (
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Peran akun aktif saat ini tidak dapat diubah.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Status Akun *
+              </label>
+              <select
+                value={editAktif ? 'aktif' : 'nonaktif'}
+                disabled={editTargetUser?.id === currentUser.id}
+                onChange={(e) => setEditAktif(e.target.value === 'aktif')}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+              >
+                <option value="aktif">Aktif</option>
+                <option value="nonaktif">Nonaktif</option>
+              </select>
+            </div>
+          </div>
+
+          {editRole === 'admin_dinas' ? (
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+              Akun <strong>Admin Dinas</strong> memiliki akses seluruh Kabupaten Boyolali
+              tanpa terikat kecamatan atau lembaga tertentu.
+            </div>
+          ) : editRole === 'operator_sekolah' ? (
+            <>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Lembaga / Sekolah *
+                </label>
+                <select
+                  value={editLembagaId}
+                  onChange={(e) => handleSelectEditLembagaOption(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                >
+                  {sortedLembagaOptions.map((l) => {
+                    const hasOtherAccount = usersList.some(
+                      (u) =>
+                        u.id !== editTargetUser?.id &&
+                        normalizeRole(u.role) === 'operator_sekolah' &&
+                        String(u.lembaga_id || '') === String(l.id)
+                    );
+                    return (
+                      <option key={l.id} value={l.id}>
+                        {l.nama} ({l.jenjang} • Kec. {l.kecamatan_nama || '-'})
+                        {hasOtherAccount ? ' — Sudah Ada Akun' : ''}
+                      </option>
+                    );
+                  })}
+                  <option value="__manual__">
+                    + Tambah / Ketik Lembaga Baru Secara Manual...
+                  </option>
+                </select>
+              </div>
+
+              {editLembagaId === '__manual__' ? (
+                <div className="space-y-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Nama Lembaga Baru *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editLembagaNama}
+                      onChange={(e) => setEditLembagaNama(e.target.value)}
+                      placeholder="Contoh: PAUD Permata Hati"
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Jenjang *
+                      </label>
+                      <select
+                        value={editLembagaJenjang}
+                        onChange={(e) => setEditLembagaJenjang(e.target.value as Jenjang)}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                      >
+                        <option value="TK">TK</option>
+                        <option value="PAUD">PAUD</option>
+                        <option value="Posyandu">Posyandu</option>
+                        <option value="KB">KB</option>
+                        <option value="SPS">SPS</option>
+                        <option value="TPA">TPA</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Kecamatan *
+                      </label>
+                      <select
+                        value={editKecamatanId}
+                        onChange={(e) => setEditKecamatanId(e.target.value)}
+                        className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                      >
+                        {kecamatanList.map((k) => (
+                          <option key={k.id} value={k.id}>
+                            Kec. {k.nama}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Kecamatan (Mengikuti Lembaga)
+                  </label>
+                  <select
+                    value={editKecamatanId}
+                    disabled
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-slate-100 text-slate-700 outline-none cursor-not-allowed"
+                  >
+                    {kecamatanList.map((k) => (
+                      <option key={k.id} value={k.id}>
+                        Kec. {k.nama}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          ) : (
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Kecamatan *
+              </label>
+              <select
+                value={editKecamatanId}
+                onChange={(e) => setEditKecamatanId(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+              >
+                {kecamatanList.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    Kec. {k.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isEditing}
+              onClick={() => setEditTargetUser(null)}
+            >
+              Batal
+            </Button>
+            <Button type="submit" variant="primary" size="sm" disabled={isEditing}>
+              {isEditing ? 'Menyimpan...' : 'Simpan Perubahan'}
             </Button>
           </div>
         </form>

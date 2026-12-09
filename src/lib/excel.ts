@@ -42,6 +42,10 @@ export function isEmptyPlaceholder(raw: unknown): boolean {
 }
 
 /**
+ * Menormalisasi input NUPTK opsional: kosong / strip / N/A dianggap tidak diisi (valid),
+ * sementara input non-placeholder diekstrak digit angkanya untuk divalidasi 16 digit.
+ */
+/**
  * Menormalisasi teks opsional: kosong atau placeholder ("-", "N/A", dll.) dikembalikan sebagai "".
  */
 export function normalizeOptionalText(raw: unknown): string {
@@ -173,6 +177,7 @@ export function generateStudentTemplate(): Uint8Array {
     ['2. Kolom Nama: WAJIB diisi nama lengkap anak.'],
     ['3. Kolom Tanggal Lahir: WAJIB diisi format DD-MM-YYYY (contoh: 15-05-2019).'],
     ['4. Kolom Alamat: WAJIB diisi alamat tempat tinggal.'],
+    ['5. Kolom Nama Ayah: WAJIB diisi.'],
     ['5. Kolom Nama Ayah: Opsional (boleh dikosongkan atau diisi "-" jika belum ada).'],
     ['6. Kolom Nama Ibu: WAJIB diisi.'],
   ];
@@ -656,7 +661,7 @@ export function exportPTKToExcel(
 
   const ws = createTitledWorksheet(
     filterInfo?.title ||
-      'DATA PENDIDIK & TENAGA KEPENDIDIKAN (PTK) PAUDNI — KABUPATEN BOYOLALI',
+    'DATA PENDIDIK & TENAGA KEPENDIDIKAN (PTK) PAUDNI — KABUPATEN BOYOLALI',
     header,
     rows,
     [6, 28, 20, 18, 34, 18, 12, 30, 20]

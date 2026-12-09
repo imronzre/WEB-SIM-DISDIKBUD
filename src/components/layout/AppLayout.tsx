@@ -104,6 +104,12 @@ export default function AppLayout({
 
       const meta = user.user_metadata || {};
       const localSaved = findLocalManagedUser(cleanEmail);
+
+      if (profile?.aktif === false || meta.aktif === false) {
+        await supabase.auth.signOut();
+        router.replace('/login');
+        return;
+      }
       const kecProfiles = getKecamatanProfiles();
       const matchedKecProfile = kecProfiles[cleanEmail];
 

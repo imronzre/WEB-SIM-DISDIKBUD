@@ -80,6 +80,17 @@ export default function LoginPage() {
           'operator_sekolah'
         );
 
+        if (
+          profile?.aktif === false ||
+          meta.aktif === false ||
+          localSaved?.aktif === false
+        ) {
+          await supabase.auth.signOut();
+          setErrorMsg('Akun Anda sedang dinonaktifkan oleh Admin Dinas.');
+          setLoading(false);
+          return;
+        }
+
         if (resolvedRole !== selectedRole) {
           await supabase.auth.signOut();
           setErrorMsg('Peran yang dipilih tidak sesuai dengan hak akses akun ini.');

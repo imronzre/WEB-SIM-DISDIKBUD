@@ -10,6 +10,11 @@ export function toValidUuid(val: unknown): string | null {
   return null;
 }
 
+export function isValidEmail(email: unknown): boolean {
+  if (typeof email !== 'string') return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
+
 export function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -34,6 +39,7 @@ export async function listAllAuthUsers(supabaseAdmin: AdminSupabaseClient) {
   const allUsers: Array<{
     id: string;
     email?: string;
+    banned_until?: string | null;
     user_metadata?: Record<string, unknown>;
     created_at?: string;
   }> = [];
