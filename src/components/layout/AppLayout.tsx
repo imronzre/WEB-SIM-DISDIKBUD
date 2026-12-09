@@ -271,7 +271,6 @@ export default function AppLayout({
               String(item.email || '').trim().toLowerCase() === targetEmail
               ? {
                 ...item,
-                password: newPassword.trim(),
                 password_status: 'changed',
               }
               : item
@@ -286,7 +285,6 @@ export default function AppLayout({
               kecamatan_nama: currentUser.kecamatan_nama ?? null,
               lembaga_id: currentUser.lembaga_id ?? null,
               lembaga_nama: currentUser.lembaga_nama ?? null,
-              password: newPassword.trim(),
               password_status: 'changed',
               created_at: new Date().toISOString(),
             },

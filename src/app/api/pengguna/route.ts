@@ -554,6 +554,8 @@ export async function PUT(req: NextRequest) {
         const cleanNama = typeof body?.nama === 'string' ? body.nama.trim() : '';
         const cleanEmail =
             typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const cleanPassword =
+            typeof body?.password === 'string' ? body.password.trim() : '';
         const nextAktif = body?.aktif !== false;
 
         if (!cleanId) {
@@ -571,6 +573,12 @@ export async function PUT(req: NextRequest) {
         if (!cleanEmail || !isValidEmail(cleanEmail)) {
             return NextResponse.json(
                 { error: 'Format email tidak valid.' },
+                { status: 400 }
+            );
+        }
+        if (cleanPassword && cleanPassword.length < 6) {
+            return NextResponse.json(
+                { error: 'Kata sandi baru minimal 6 karakter.' },
                 { status: 400 }
             );
         }
@@ -629,6 +637,14 @@ export async function PUT(req: NextRequest) {
 
         const existingAuth = allAuthUsers.find((u) => String(u.id) === cleanId);
         const existingMeta = (existingAuth?.user_metadata || {}) as Record<string, unknown>;
+        const nextPasswordStatus = cleanPassword
+            ? cleanPassword === '123456'
+                ? 'default'
+                : 'changed'
+            : typeof existingMeta.password_status === 'string'
+              ? existingMeta.password_status
+              : 'default';
+
         const mergedMeta = {
             ...existingMeta,
             nama: cleanNama,
@@ -637,15 +653,30 @@ export async function PUT(req: NextRequest) {
             kecamatan_nama: scope.kecamatan_nama,
             lembaga_id: scope.lembaga_id,
             lembaga_nama: scope.lembaga_nama,
+            password_status: nextPasswordStatus,
             aktif: nextAktif,
         };
 
-        const { error: authErr } = await supabaseAdmin.auth.admin.updateUserById(cleanId, {
+        const authUpdatePayload: {
+            email: string;
+            email_confirm: boolean;
+            ban_duration: string;
+            user_metadata: Record<string, unknown>;
+            password?: string;
+        } = {
             email: cleanEmail,
             email_confirm: true,
             ban_duration: nextAktif ? 'none' : '876000h',
             user_metadata: mergedMeta,
-        });
+        };
+        if (cleanPassword) {
+            authUpdatePayload.password = cleanPassword;
+        }
+
+        const { error: authErr } = await supabaseAdmin.auth.admin.updateUserById(
+            cleanId,
+            authUpdatePayload
+        );
 
         if (authErr) {
             return NextResponse.json({ error: authErr.message }, { status: 400 });
@@ -665,6 +696,7 @@ export async function PUT(req: NextRequest) {
             .from('profiles')
             .upsert({
                 ...baseProfilePayload,
+                password_status: nextPasswordStatus,
                 aktif: nextAktif,
                 updated_at: nowIso,
             });
@@ -683,6 +715,7 @@ export async function PUT(req: NextRequest) {
 
         return NextResponse.json({
             ok: true,
+            passwordChanged: Boolean(cleanPassword),
             user: {
                 id: cleanId,
                 nama: cleanNama,
@@ -692,6 +725,7 @@ export async function PUT(req: NextRequest) {
                 kecamatan_nama: scope.kecamatan_nama,
                 lembaga_id: scope.lembaga_id,
                 lembaga_nama: scope.lembaga_nama,
+                password_status: nextPasswordStatus,
                 aktif: nextAktif,
             },
         });

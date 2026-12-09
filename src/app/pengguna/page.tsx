@@ -222,7 +222,22 @@ export default function PenggunaPage() {
   const [editLembagaNama, setEditLembagaNama] = useState('');
   const [editLembagaJenjang, setEditLembagaJenjang] = useState<Jenjang>('TK');
   const [editAktif, setEditAktif] = useState<boolean>(true);
+  const [editNewPassword, setEditNewPassword] = useState('');
+  const [showEditPassword, setShowEditPassword] = useState(false);
   const [editError, setEditError] = useState('');
+
+  // State Reset / Ubah Sandi & Hasil Password Baru (hanya di memori sementara)
+  const [resetMode, setResetMode] = useState<'default' | 'custom'>('default');
+  const [resetCustomPassword, setResetCustomPassword] = useState('');
+  const [showResetCustomPassword, setShowResetCustomPassword] = useState(false);
+  const [passwordResult, setPasswordResult] = useState<{
+    nama: string;
+    email: string;
+    password: string;
+    actionLabel: string;
+  } | null>(null);
+  const [showResultPassword, setShowResultPassword] = useState(false);
+  const [copiedResultPassword, setCopiedResultPassword] = useState(false);
 
   // Form Buat Akun
   const [formNama, setFormNama] = useState('');
@@ -243,7 +258,8 @@ export default function PenggunaPage() {
     const cleaned = nextUsers.filter((u) => !isUserDeleted(u, deletedSet));
     setUsersList(cleaned);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('boyolali_users_list', JSON.stringify(cleaned));
+      const sanitizedForStorage = cleaned.map(({ password: _pw, ...rest }) => rest);
+      localStorage.setItem('boyolali_users_list', JSON.stringify(sanitizedForStorage));
     }
   };
 
@@ -657,6 +673,8 @@ export default function PenggunaPage() {
     setEditEmail(userItem.email || '');
     setEditRole(uRole);
     setEditAktif(userItem.aktif !== false);
+    setEditNewPassword('');
+    setShowEditPassword(false);
     setEditKecamatanId(resolvedKecId ? String(resolvedKecId) : '');
 
     if (linkedLem) {
@@ -708,6 +726,7 @@ export default function PenggunaPage() {
 
     const cleanNama = editNama.trim();
     const cleanEmail = editEmail.trim().toLowerCase();
+    const cleanNewPassword = editNewPassword.trim();
 
     if (!cleanNama) {
       setEditError('Nama lengkap wajib diisi.');
@@ -715,6 +734,10 @@ export default function PenggunaPage() {
     }
     if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       setEditError('Format email tidak valid.');
+      return;
+    }
+    if (cleanNewPassword && cleanNewPassword.length < 6) {
+      setEditError('Kata sandi baru minimal 6 karakter.');
       return;
     }
 
@@ -832,6 +855,7 @@ export default function PenggunaPage() {
             lembaga_nama: resolvedLemNama,
             jenjang: selectedExistingLembaga?.jenjang || editLembagaJenjang,
             aktif: editAktif,
+            ...(cleanNewPassword ? { password: cleanNewPassword } : {}),
           }),
         });
 
@@ -842,6 +866,12 @@ export default function PenggunaPage() {
         }
         apiUser = data.user || null;
       }
+
+      const nextPasswordStatus = cleanNewPassword
+        ? cleanNewPassword === DEFAULT_PASSWORD
+          ? ('default' as const)
+          : ('changed' as const)
+        : editTargetUser.password_status || 'default';
 
       const finalUserFields = {
         nama: apiUser?.nama || cleanNama,
@@ -861,6 +891,7 @@ export default function PenggunaPage() {
           apiUser?.lembaga_nama !== undefined
             ? apiUser.lembaga_nama
             : resolvedLemNama,
+        password_status: nextPasswordStatus,
         aktif: apiUser?.aktif !== undefined ? apiUser.aktif : editAktif,
       };
 
@@ -879,7 +910,7 @@ export default function PenggunaPage() {
 
       await AppDataStore.addActivityLog(
         'UBAH_AKUN',
-        `Mengubah akun ${finalUserFields.nama} (${finalUserFields.email}) • Peran: ${finalUserFields.role}${finalUserFields.lembaga_nama ? ` • ${finalUserFields.lembaga_nama}` : ''}${finalUserFields.kecamatan_nama ? ` Kec. ${finalUserFields.kecamatan_nama}` : ''} • Status: ${finalUserFields.aktif ? 'Aktif' : 'Nonaktif'}`,
+        `Mengubah akun ${finalUserFields.nama} (${finalUserFields.email}) • Peran: ${finalUserFields.role}${finalUserFields.lembaga_nama ? ` • ${finalUserFields.lembaga_nama}` : ''}${finalUserFields.kecamatan_nama ? ` Kec. ${finalUserFields.kecamatan_nama}` : ''} • Status: ${finalUserFields.aktif ? 'Aktif' : 'Nonaktif'}${cleanNewPassword ? ' • Kata sandi diperbarui' : ''}`,
         currentUser
       );
 
@@ -887,6 +918,18 @@ export default function PenggunaPage() {
       await loadData();
 
       setEditTargetUser(null);
+      setEditNewPassword('');
+      setShowEditPassword(false);
+      if (cleanNewPassword) {
+        setShowResultPassword(true);
+        setCopiedResultPassword(false);
+        setPasswordResult({
+          nama: finalUserFields.nama,
+          email: finalUserFields.email,
+          password: cleanNewPassword,
+          actionLabel: 'Kata sandi akun berhasil diperbarui',
+        });
+      }
       showToast(`Akun ${finalUserFields.nama} berhasil diperbarui.`);
     } catch (err: unknown) {
       const msg =
@@ -902,6 +945,15 @@ export default function PenggunaPage() {
   const handleConfirmResetDefault = async () => {
     if (!resetTargetUser) return;
     setResetError('');
+
+    const targetPassword =
+      resetMode === 'custom' ? resetCustomPassword.trim() : DEFAULT_PASSWORD;
+
+    if (resetMode === 'custom' && targetPassword.length < 6) {
+      setResetError('Kata sandi baru minimal 6 karakter.');
+      return;
+    }
+
     setIsResetting(true);
 
     try {
@@ -910,30 +962,34 @@ export default function PenggunaPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: resetTargetUser.id,
-          password: DEFAULT_PASSWORD,
+          password: targetPassword,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setResetError(data.error || 'Gagal mereset kata sandi di Supabase Auth.');
+        setResetError(data.error || 'Gagal memperbarui kata sandi di Supabase Auth.');
         return;
       }
+
+      const nextStatus =
+        targetPassword === DEFAULT_PASSWORD ? ('default' as const) : ('changed' as const);
 
       const updated = usersList.map((u) =>
         u.id === resetTargetUser.id
           ? {
             ...u,
-            password: DEFAULT_PASSWORD,
-            password_status: 'default' as const,
+            password_status: nextStatus,
           }
           : u
       );
 
       persistUsers(updated);
       await AppDataStore.addActivityLog(
-        'RESET_PASSWORD_DEFAULT',
-        `Mereset kata sandi ${resetTargetUser.nama} (${resetTargetUser.email}) ke default`,
+        nextStatus === 'default' ? 'RESET_PASSWORD_DEFAULT' : 'RESET_PASSWORD',
+        nextStatus === 'default'
+          ? `Mereset kata sandi ${resetTargetUser.nama} (${resetTargetUser.email}) ke default`
+          : `Mengubah kata sandi akun ${resetTargetUser.nama} (${resetTargetUser.email})`,
         currentUser
       );
 
@@ -941,12 +997,43 @@ export default function PenggunaPage() {
       await loadData();
 
       const targetName = resetTargetUser.nama;
+      const targetEmail = resetTargetUser.email;
       setResetTargetUser(null);
-      showToast(`Kata sandi ${targetName} telah direset ke ${DEFAULT_PASSWORD}.`);
+      setResetCustomPassword('');
+      setShowResetCustomPassword(false);
+      setShowResultPassword(true);
+      setCopiedResultPassword(false);
+      setPasswordResult({
+        nama: targetName,
+        email: targetEmail,
+        password: targetPassword,
+        actionLabel:
+          nextStatus === 'default'
+            ? 'Kata sandi berhasil direset ke sandi awal'
+            : 'Kata sandi baru berhasil diterapkan',
+      });
+      showToast(`Kata sandi ${targetName} berhasil diperbarui.`);
     } catch {
-      setResetError('Terjadi kesalahan jaringan saat mereset kata sandi.');
+      setResetError('Terjadi kesalahan jaringan saat memperbarui kata sandi.');
     } finally {
       setIsResetting(false);
+    }
+  };
+
+  const handleClosePasswordResult = () => {
+    setPasswordResult(null);
+    setShowResultPassword(false);
+    setCopiedResultPassword(false);
+  };
+
+  const handleCopyResultPassword = async () => {
+    if (!passwordResult) return;
+    try {
+      await navigator.clipboard.writeText(passwordResult.password);
+      setCopiedResultPassword(true);
+      setTimeout(() => setCopiedResultPassword(false), 2000);
+    } catch {
+      showToast('Gagal menyalin kata sandi ke clipboard.');
     }
   };
 
@@ -1348,11 +1435,14 @@ export default function PenggunaPage() {
                             className="text-[11px] py-1"
                             onClick={() => {
                               setResetError('');
+                              setResetMode('default');
+                              setResetCustomPassword('');
+                              setShowResetCustomPassword(false);
                               setResetTargetUser(u);
                             }}
                             leftIcon={<KeyRound className="w-3.5 h-3.5" />}
                           >
-                            Reset Sandi
+                            Reset / Ubah Sandi
                           </Button>
 
                           {uRole !== 'admin_dinas' && (
@@ -1882,13 +1972,50 @@ export default function PenggunaPage() {
             </div>
           )}
 
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Kata Sandi Baru (Opsional)
+            </label>
+            <div className="relative">
+              <input
+                type={showEditPassword ? 'text' : 'password'}
+                value={editNewPassword}
+                onChange={(e) => setEditNewPassword(e.target.value)}
+                placeholder="Kosongkan jika tidak ingin mengubah kata sandi"
+                className="w-full border border-slate-300 rounded-lg pl-3 pr-9 py-2 outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setShowEditPassword(!showEditPassword)}
+                aria-label={
+                  showEditPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'
+                }
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 focus:outline-none"
+                tabIndex={-1}
+              >
+                {showEditPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-1">
+              Minimal 6 karakter bila diisi. Kata sandi baru akan ditampilkan sekali setelah disimpan.
+            </p>
+          </div>
+
           <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={isEditing}
-              onClick={() => setEditTargetUser(null)}
+              onClick={() => {
+                setEditNewPassword('');
+                setShowEditPassword(false);
+                setEditTargetUser(null);
+              }}
             >
               Batal
             </Button>
@@ -1899,11 +2026,17 @@ export default function PenggunaPage() {
         </form>
       </Modal>
 
-      {/* Modal Reset Sandi */}
+      {/* Modal Reset / Ubah Sandi */}
       <Modal
         isOpen={Boolean(resetTargetUser)}
-        onClose={() => !isResetting && setResetTargetUser(null)}
-        title="Reset Kata Sandi"
+        onClose={() => {
+          if (!isResetting) {
+            setResetCustomPassword('');
+            setShowResetCustomPassword(false);
+            setResetTargetUser(null);
+          }
+        }}
+        title="Reset / Ubah Kata Sandi"
       >
         <div className="space-y-4 text-xs">
           {resetError && (
@@ -1911,16 +2044,96 @@ export default function PenggunaPage() {
               {resetError}
             </div>
           )}
-          <p className="text-slate-600">
-            Reset kata sandi akun <strong className="text-slate-900">{resetTargetUser?.nama}</strong> ke sandi awal ({DEFAULT_PASSWORD})?
-          </p>
+
+          <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
+            <p className="font-bold text-slate-900">{resetTargetUser?.nama}</p>
+            <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+              {resetTargetUser?.email}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setResetMode('default');
+                setResetError('');
+              }}
+              className={`p-2.5 rounded-lg border text-left transition ${
+                resetMode === 'default'
+                  ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Reset ke Default ({DEFAULT_PASSWORD})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setResetMode('custom');
+                setResetError('');
+              }}
+              className={`p-2.5 rounded-lg border text-left transition ${
+                resetMode === 'custom'
+                  ? 'border-blue-600 bg-blue-50 text-blue-900 font-semibold'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Atur Sandi Baru Manual
+            </button>
+          </div>
+
+          {resetMode === 'default' ? (
+            <p className="text-slate-600">
+              Kata sandi akun akan direset ke sandi awal{' '}
+              <strong className="font-mono text-slate-900">{DEFAULT_PASSWORD}</strong> dan
+              langsung ditampilkan setelah berhasil.
+            </p>
+          ) : (
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Kata Sandi Baru *
+              </label>
+              <div className="relative">
+                <input
+                  type={showResetCustomPassword ? 'text' : 'password'}
+                  value={resetCustomPassword}
+                  onChange={(e) => setResetCustomPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  className="w-full border border-slate-300 rounded-lg pl-3 pr-9 py-2 outline-none focus:ring-1 focus:ring-blue-600 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowResetCustomPassword(!showResetCustomPassword)}
+                  aria-label={
+                    showResetCustomPassword
+                      ? 'Sembunyikan kata sandi'
+                      : 'Lihat kata sandi'
+                  }
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 focus:outline-none"
+                  tabIndex={-1}
+                >
+                  {showResetCustomPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="pt-2 flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={isResetting}
-              onClick={() => setResetTargetUser(null)}
+              onClick={() => {
+                setResetCustomPassword('');
+                setShowResetCustomPassword(false);
+                setResetTargetUser(null);
+              }}
             >
               Batal
             </Button>
@@ -1932,10 +2145,98 @@ export default function PenggunaPage() {
               onClick={handleConfirmResetDefault}
               leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
             >
-              {isResetting ? 'Mereset...' : 'Reset Sandi'}
+              {isResetting
+                ? 'Menyimpan...'
+                : resetMode === 'default'
+                  ? 'Reset Sandi'
+                  : 'Simpan Sandi Baru'}
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Modal Hasil Password Baru (Sementara & Tidak Disimpan ke Log/Storage) */}
+      <Modal
+        isOpen={Boolean(passwordResult)}
+        onClose={handleClosePasswordResult}
+        title="Kata Sandi Baru Diterapkan"
+      >
+        {passwordResult && (
+          <div className="space-y-4 text-xs">
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">{passwordResult.actionLabel}</p>
+                <p className="text-[11px] text-emerald-800 mt-0.5">
+                  Akun: <strong>{passwordResult.nama}</strong> ({passwordResult.email})
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1.5">
+                Kata Sandi Baru:
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type={showResultPassword ? 'text' : 'password'}
+                    readOnly
+                    value={passwordResult.password}
+                    aria-label="Kata sandi baru"
+                    className="w-full border border-slate-300 rounded-lg pl-3 pr-9 py-2 bg-slate-50 font-mono font-bold text-slate-900 outline-none select-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResultPassword(!showResultPassword)}
+                    aria-label={
+                      showResultPassword
+                        ? 'Sembunyikan kata sandi'
+                        : 'Tampilkan kata sandi'
+                    }
+                    className="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-700 focus:outline-none"
+                  >
+                    {showResultPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleCopyResultPassword()}
+                  leftIcon={
+                    copiedResultPassword ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )
+                  }
+                >
+                  {copiedResultPassword ? 'Tersalin' : 'Salin'}
+                </Button>
+              </div>
+              <p className="text-[11px] text-amber-700 mt-1.5">
+                Segera salin kata sandi ini sekarang. Kata sandi tidak disimpan dalam log aktivitas atau penyimpanan lokal setelah jendela ini ditutup.
+              </p>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex justify-end">
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={handleClosePasswordResult}
+              >
+                Tutup
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Modal Konfirmasi Hapus Akun */}
