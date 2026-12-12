@@ -18,6 +18,11 @@ import {
   Pencil,
   Trash2,
   UploadCloud,
+  Copy,
+  Check,
+  Phone,
+  Mail,
+  UserCheck,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
@@ -36,6 +41,7 @@ import {
   Lembaga,
   UserProfile,
   Kecamatan,
+  PTK,
   Jenjang,
   StatusLembaga,
   BulkImportResult,
@@ -52,6 +58,16 @@ type LembagaJenjangFilter =
   | 'KB'
   | 'SPS'
   | 'TPA';
+type BelumUnggahJenjangFilter =
+  | 'all'
+  | 'KB_PAUD'
+  | 'SPS_POSYANDU'
+  | 'TK'
+  | 'PAUD'
+  | 'Posyandu'
+  | 'KB'
+  | 'SPS'
+  | 'TPA';
 
 function normalizeRecapJenjang(raw?: string | null): JenjangType {
   const upper = String(raw || '').trim().toUpperCase();
@@ -59,6 +75,54 @@ function normalizeRecapJenjang(raw?: string | null): JenjangType {
   if (upper === 'POSYANDU' || upper === 'SPS') return 'SPS';
   if (upper === 'TPA') return 'TPA';
   return 'TK';
+}
+
+function matchesBelumUnggahJenjang(
+  lemJenjang: string | null | undefined,
+  filter: BelumUnggahJenjangFilter
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'KB_PAUD') return normalizeRecapJenjang(lemJenjang) === 'KB';
+  if (filter === 'SPS_POSYANDU') return normalizeRecapJenjang(lemJenjang) === 'SPS';
+  if (filter === 'TK' || filter === 'TPA') {
+    return normalizeRecapJenjang(lemJenjang) === filter;
+  }
+  return (
+    String(lemJenjang || '').trim().toLowerCase() === filter.toLowerCase()
+  );
+}
+
+function toWhatsAppUrl(phone?: string | null): string | null {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 8) return null;
+  if (digits.startsWith('0')) return `https://wa.me/62${digits.slice(1)}`;
+  return `https://wa.me/${digits}`;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Lanjutkan ke fallback textarea di bawah
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 interface KecamatanRecapRow {
@@ -146,6 +210,59 @@ export default function DashboardPage() {
 
   const lembagaSectionRef = useRef<HTMLDivElement | null>(null);
 
+  // Modal Daftar Lembaga Belum Unggah Data (untuk tindak lanjut / penagihan)
+  const [isBelumUnggahModalOpen, setIsBelumUnggahModalOpen] = useState(false);
+  const [belumUnggahSearch, setBelumUnggahSearch] = useState('');
+  const [belumUnggahKecFilter, setBelumUnggahKecFilter] = useState('all');
+  const [belumUnggahJenjangFilter, setBelumUnggahJenjangFilter] =
+    useState<BelumUnggahJenjangFilter>('all');
+  const [copiedBelumUnggahList, setCopiedBelumUnggahList] = useState(false);
+  const [operatorUsers, setOperatorUsers] = useState<UserProfile[]>([]);
+  const [isLoadingOperators, setIsLoadingOperators] = useState(false);
+  const [ptkList, setPtkList] = useState<PTK[]>([]);
+
+  const loadOperatorUsers = async (activeUser: UserProfile) => {
+    const activeRole = normalizeRole(activeUser.role);
+    if (activeRole === 'operator_sekolah') {
+      setOperatorUsers([activeUser]);
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      const cached = localStorage.getItem('boyolali_users_list');
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) {
+            setOperatorUsers(
+              parsed.filter(
+                (u: UserProfile) => normalizeRole(u.role) === 'operator_sekolah'
+              )
+            );
+          }
+        } catch {
+          // Abaikan cache yang korup
+        }
+      }
+    }
+
+    setIsLoadingOperators(true);
+    try {
+      const res = await fetch('/api/pengguna', { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.users)) {
+        const operators = (data.users as UserProfile[]).filter(
+          (u) => normalizeRole(u.role) === 'operator_sekolah'
+        );
+        setOperatorUsers(operators);
+      }
+    } catch {
+      // Tetap gunakan cache lokal bila endpoint gagal diakses
+    } finally {
+      setIsLoadingOperators(false);
+    }
+  };
+
   const applyScopedDashboardData = async () => {
     let user = AppDataStore.getCurrentUser();
     const role = normalizeRole(user.role);
@@ -156,6 +273,7 @@ export default function DashboardPage() {
 
     const allKec = AppDataStore.getKecamatan();
     const allLembaga = AppDataStore.getLembagaList();
+    setPtkList(AppDataStore.getPTKList());
 
     if (role === 'operator_sekolah') {
       const { user: ensuredUser, school: resolvedSchool } = await resolveOperatorSchool(user);
@@ -407,6 +525,139 @@ export default function DashboardPage() {
     setLembagaPage(1);
   }, [lembagaSearch, lembagaJenjang, focusedKec]);
 
+  const belumUnggahLembaga = useMemo(
+    () =>
+      scopedLembaga.filter(
+        (lem) => !lem.last_upload && Number(lem.total_siswa ?? 0) === 0
+      ),
+    [scopedLembaga]
+  );
+
+  const ptkContactByLembagaId = useMemo(() => {
+    const map = new Map<
+      string,
+      { nama: string; jabatan: string; no_whatsapp: string }
+    >();
+    for (const p of ptkList) {
+      const lid = p.lembaga_id ? String(p.lembaga_id) : '';
+      const wa = String(p.no_whatsapp || '').trim();
+      if (!lid || !wa || wa === '-') continue;
+      const existing = map.get(lid);
+      const isKepsek =
+        String(p.jabatan || '').trim().toLowerCase() === 'kepala sekolah';
+      if (!existing || (isKepsek && existing.jabatan.toLowerCase() !== 'kepala sekolah')) {
+        map.set(lid, {
+          nama: String(p.nama || '').trim(),
+          jabatan: String(p.jabatan || 'PTK').trim(),
+          no_whatsapp: wa,
+        });
+      }
+    }
+    return map;
+  }, [ptkList]);
+
+  const enrichedBelumUnggahList = useMemo(() => {
+    const byId = new Map<string, UserProfile[]>();
+    const byNameKec = new Map<string, UserProfile[]>();
+    const byName = new Map<string, UserProfile[]>();
+
+    for (const u of operatorUsers) {
+      if (u.lembaga_id) {
+        const idKey = String(u.lembaga_id);
+        const list = byId.get(idKey) || [];
+        list.push(u);
+        byId.set(idKey, list);
+      }
+      const lemName = (u.lembaga_nama || '').trim().toLowerCase();
+      if (lemName) {
+        const kecKey = `${lemName}__${String(u.kecamatan_id || '')}`;
+        const nkList = byNameKec.get(kecKey) || [];
+        nkList.push(u);
+        byNameKec.set(kecKey, nkList);
+
+        const nList = byName.get(lemName) || [];
+        nList.push(u);
+        byName.set(lemName, nList);
+      }
+    }
+
+    return belumUnggahLembaga.map((lem) => {
+      const lemId = String(lem.id);
+      const lemName = (lem.nama || '').trim().toLowerCase();
+      const kecKey = `${lemName}__${String(lem.kecamatan_id || '')}`;
+      const rawMatches = [
+        ...(byId.get(lemId) || []),
+        ...(byNameKec.get(kecKey) || []),
+        ...(!lem.kecamatan_id ? byName.get(lemName) || [] : []),
+      ];
+
+      const seenUserKeys = new Set<string>();
+      const operators: UserProfile[] = [];
+      for (const op of rawMatches) {
+        const dedupeKey = String(op.id || op.email || '').toLowerCase();
+        if (!dedupeKey || seenUserKeys.has(dedupeKey)) continue;
+        seenUserKeys.add(dedupeKey);
+        operators.push(op);
+      }
+
+      const ptkContact = ptkContactByLembagaId.get(lemId);
+      const kontakLembaga = String(lem.kontak || '').trim();
+      const kontakPtk = ptkContact?.no_whatsapp || '';
+
+      return {
+        lembaga: lem,
+        operators,
+        ptkContact,
+        primaryContact:
+          kontakLembaga && kontakLembaga !== '-'
+            ? kontakLembaga
+            : kontakPtk,
+      };
+    });
+  }, [belumUnggahLembaga, operatorUsers, ptkContactByLembagaId]);
+
+  const filteredBelumUnggahList = useMemo(() => {
+    const q = belumUnggahSearch.trim().toLowerCase();
+    return enrichedBelumUnggahList.filter(({ lembaga: lem, operators, ptkContact }) => {
+      if (
+        isAdminDinas &&
+        belumUnggahKecFilter !== 'all' &&
+        String(lem.kecamatan_id) !== belumUnggahKecFilter
+      ) {
+        return false;
+      }
+      if (!matchesBelumUnggahJenjang(lem.jenjang, belumUnggahJenjangFilter)) {
+        return false;
+      }
+      if (q) {
+        const lemMatch =
+          (lem.nama || '').toLowerCase().includes(q) ||
+          (lem.npsn || '').toLowerCase().includes(q) ||
+          (lem.desa || '').toLowerCase().includes(q) ||
+          (lem.kecamatan_nama || '').toLowerCase().includes(q) ||
+          (lem.kontak || '').toLowerCase().includes(q);
+        const opMatch = operators.some(
+          (op) =>
+            (op.nama || '').toLowerCase().includes(q) ||
+            (op.email || '').toLowerCase().includes(q)
+        );
+        const ptkMatch =
+          (ptkContact?.nama || '').toLowerCase().includes(q) ||
+          (ptkContact?.no_whatsapp || '').toLowerCase().includes(q);
+        if (!lemMatch && !opMatch && !ptkMatch) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [
+    enrichedBelumUnggahList,
+    isAdminDinas,
+    belumUnggahKecFilter,
+    belumUnggahJenjangFilter,
+    belumUnggahSearch,
+  ]);
+
   if (!currentUser) return null;
 
   const ownSchool = role === 'operator_sekolah' ? scopedLembaga[0] : undefined;
@@ -436,6 +687,144 @@ export default function DashboardPage() {
     }
     setSelectedJenjang('all');
     setSearchQuery('');
+  };
+
+  const handleOpenBelumUnggahModal = () => {
+    const initialKec =
+      isAdminDinas && focusedKec !== 'all' ? focusedKec : 'all';
+    let initialJenjang: BelumUnggahJenjangFilter = 'all';
+    if (lembagaJenjang !== 'all') {
+      initialJenjang = lembagaJenjang;
+    } else if (selectedJenjang === 'KB') {
+      initialJenjang = 'KB_PAUD';
+    } else if (selectedJenjang === 'SPS') {
+      initialJenjang = 'SPS_POSYANDU';
+    } else if (selectedJenjang === 'TK' || selectedJenjang === 'TPA') {
+      initialJenjang = selectedJenjang;
+    }
+
+    setBelumUnggahKecFilter(initialKec);
+    setBelumUnggahJenjangFilter(initialJenjang);
+    setBelumUnggahSearch('');
+    setCopiedBelumUnggahList(false);
+    setPtkList(AppDataStore.getPTKList());
+    setIsBelumUnggahModalOpen(true);
+    void loadOperatorUsers(currentUser);
+  };
+
+  const handleResetBelumUnggahFilters = () => {
+    if (isAdminDinas) {
+      setBelumUnggahKecFilter('all');
+    }
+    setBelumUnggahJenjangFilter('all');
+    setBelumUnggahSearch('');
+  };
+
+  const hasBelumUnggahModalFilter =
+    (isAdminDinas && belumUnggahKecFilter !== 'all') ||
+    belumUnggahJenjangFilter !== 'all' ||
+    belumUnggahSearch.trim().length > 0;
+
+  const belumUnggahModalKecName =
+    isAdminDinas && belumUnggahKecFilter !== 'all'
+      ? `Kec. ${
+          scopedKecamatan.find((k) => String(k.id) === belumUnggahKecFilter)
+            ?.nama || '-'
+        }`
+      : role === 'admin_kecamatan'
+        ? `Kec. ${currentUser.kecamatan_nama || scopedKecamatan[0]?.nama || '-'}`
+        : 'Semua Kecamatan';
+
+  const handleCopyBelumUnggahList = async () => {
+    if (filteredBelumUnggahList.length === 0) return;
+
+    const lines: string[] = [
+      `DAFTAR LEMBAGA BELUM UNGGAH DATA (${filteredBelumUnggahList.length} Lembaga)`,
+      `Cakupan: ${belumUnggahModalKecName} | Jenjang: ${
+        belumUnggahJenjangFilter === 'all'
+          ? 'Semua Jenjang'
+          : belumUnggahJenjangFilter === 'KB_PAUD'
+            ? 'KB / PAUD'
+            : belumUnggahJenjangFilter === 'SPS_POSYANDU'
+              ? 'SPS / Posyandu'
+              : belumUnggahJenjangFilter
+      }`,
+      '',
+    ];
+
+    filteredBelumUnggahList.forEach(
+      ({ lembaga: lem, operators, ptkContact, primaryContact }, idx) => {
+        const opText =
+          operators.length > 0
+            ? operators
+                .map((op) =>
+                  op.email ? `${op.nama} (${op.email})` : op.nama
+                )
+                .join(', ')
+            : 'Belum ada akun operator';
+        const kontakText = primaryContact
+          ? primaryContact
+          : ptkContact?.no_whatsapp || '-';
+        lines.push(
+          `${idx + 1}. ${lem.nama} (${lem.jenjang} - ${lem.status}${
+            lem.aktif ? '' : ', Nonaktif'
+          })`,
+          `   Kecamatan: ${lem.kecamatan_nama || '-'} | Desa: ${
+            lem.desa || '-'
+          } | NPSN: ${lem.npsn || '-'}`,
+          `   Operator: ${opText}`,
+          `   Kontak: ${kontakText}`
+        );
+      }
+    );
+
+    const ok = await copyTextToClipboard(lines.join('\n'));
+    if (ok) {
+      setCopiedBelumUnggahList(true);
+      setTimeout(() => setCopiedBelumUnggahList(false), 2500);
+    }
+  };
+
+  const handleExportBelumUnggahExcel = () => {
+    const rows: (string | number)[][] = filteredBelumUnggahList.map(
+      ({ lembaga: lem, operators, ptkContact, primaryContact }, idx) => [
+        idx + 1,
+        lem.nama,
+        lem.npsn || '-',
+        lem.jenjang,
+        `${lem.status}${lem.aktif ? '' : ' (Nonaktif)'}`,
+        lem.kecamatan_nama || '-',
+        lem.desa || '-',
+        operators.length > 0
+          ? operators.map((op) => op.nama).join(', ')
+          : 'Belum ada akun',
+        operators.length > 0
+          ? operators.map((op) => op.email).filter(Boolean).join(', ') || '-'
+          : '-',
+        primaryContact || ptkContact?.no_whatsapp || '-',
+      ]
+    );
+
+    const tanggal = new Date().toISOString().slice(0, 10);
+    exportTableToExcel({
+      title: `DAFTAR LEMBAGA BELUM UNGGAH DATA — ${belumUnggahModalKecName.toUpperCase()}`,
+      sheetName: 'Belum Unggah Data',
+      fileName: `Lembaga_Belum_Unggah_Data_${tanggal}.xlsx`,
+      headers: [
+        'No',
+        'Nama Lembaga',
+        'NPSN',
+        'Jenjang',
+        'Status',
+        'Kecamatan',
+        'Desa',
+        'Nama Operator',
+        'Email Operator',
+        'Kontak (Telp / WA)',
+      ],
+      rows,
+      colWidths: [6, 30, 14, 10, 14, 18, 18, 24, 28, 18],
+    });
   };
 
   const handleResetLembagaFilters = () => {
@@ -688,7 +1077,19 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="border-amber-100 bg-gradient-to-br from-white to-amber-50/40">
+        <Card
+          role="button"
+          tabIndex={0}
+          onClick={handleOpenBelumUnggahModal}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleOpenBelumUnggahModal();
+            }
+          }}
+          aria-label={`Lihat daftar ${stats.lembagaBelumUnggah} lembaga yang belum unggah data`}
+          className="border-amber-200/80 bg-gradient-to-br from-white to-amber-50/50 cursor-pointer transition-all duration-150 hover:border-amber-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 group"
+        >
           <CardContent className="p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
@@ -697,11 +1098,16 @@ export default function DashboardPage() {
               <h3 className="text-3xl font-extrabold text-amber-900 mt-1">
                 {stats.lembagaBelumUnggah}
               </h3>
-              <p className="text-[11px] text-amber-700 mt-1">
-                Memerlukan tindak lanjut
+              <p className="text-[11px] text-amber-700 mt-1 inline-flex items-center gap-1 font-medium group-hover:text-amber-900 group-hover:underline">
+                <span>
+                  {stats.lembagaBelumUnggah > 0
+                    ? 'Klik untuk daftar penagihan'
+                    : 'Klik untuk cek rincian'}
+                </span>
+                <ArrowRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
               </p>
             </div>
-            <div className="w-12 h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20">
+            <div className="w-12 h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 transition-transform group-hover:scale-105">
               <AlertCircle className="w-6 h-6" />
             </div>
           </CardContent>
@@ -1798,6 +2204,365 @@ export default function DashboardPage() {
             >
               Ya, Hapus Lembaga
             </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Modal Daftar Lembaga Belum Unggah Data (Tindak Lanjut & Penagihan) */}
+      <Modal
+        isOpen={isBelumUnggahModalOpen}
+        onClose={() => setIsBelumUnggahModalOpen(false)}
+        maxWidth="4xl"
+        title="Daftar Lembaga Belum Unggah Data"
+        description="Rincian lembaga yang belum memiliki data siswa maupun riwayat unggah, lengkap dengan informasi operator dan kontak untuk keperluan penagihan."
+      >
+        <div className="space-y-4 text-xs">
+          {/* Bar Info & Tombol Aksi */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl p-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Badge variant="warning">
+                {filteredBelumUnggahList.length} dari {belumUnggahLembaga.length} Lembaga
+              </Badge>
+              <span className="text-slate-700 font-medium">
+                Cakupan: {belumUnggahModalKecName}
+              </span>
+              {hasBelumUnggahModalFilter && (
+                <button
+                  type="button"
+                  onClick={handleResetBelumUnggahFilters}
+                  className="inline-flex items-center gap-1 text-amber-800 hover:text-amber-950 font-semibold underline"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Tampilkan Semua
+                </button>
+              )}
+              {isLoadingOperators && (
+                <span className="text-[11px] text-slate-500 italic">
+                  Memuat info operator...
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={filteredBelumUnggahList.length === 0}
+                onClick={handleCopyBelumUnggahList}
+                leftIcon={
+                  copiedBelumUnggahList ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )
+                }
+              >
+                {copiedBelumUnggahList ? 'Tersalin!' : 'Salin Daftar'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={filteredBelumUnggahList.length === 0}
+                onClick={handleExportBelumUnggahExcel}
+                leftIcon={<Download className="w-3.5 h-3.5" />}
+              >
+                Ekspor Excel
+              </Button>
+            </div>
+          </div>
+
+          {/* Filter & Pencarian Modal */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={belumUnggahSearch}
+                onChange={(e) => setBelumUnggahSearch(e.target.value)}
+                placeholder="Cari lembaga, NPSN, operator, kontak..."
+                aria-label="Cari lembaga belum unggah"
+                className="w-full text-xs border border-slate-200 rounded-lg pl-8 pr-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-amber-500 focus:border-amber-500 outline-none transition"
+              />
+            </div>
+
+            <div>
+              <select
+                value={
+                  isAdminDinas
+                    ? belumUnggahKecFilter
+                    : scopedKecamatan[0]?.id
+                      ? String(scopedKecamatan[0].id)
+                      : 'all'
+                }
+                disabled={!isAdminDinas}
+                onChange={(e) => setBelumUnggahKecFilter(e.target.value)}
+                aria-label="Filter Kecamatan Belum Unggah"
+                className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-amber-500 focus:border-amber-500 outline-none transition disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+              >
+                {isAdminDinas ? (
+                  <option value="all">Semua Kecamatan</option>
+                ) : null}
+                {scopedKecamatan.map((k) => (
+                  <option key={k.id} value={String(k.id)}>
+                    Kec. {k.nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <select
+                value={belumUnggahJenjangFilter}
+                onChange={(e) =>
+                  setBelumUnggahJenjangFilter(
+                    e.target.value as BelumUnggahJenjangFilter
+                  )
+                }
+                aria-label="Filter Jenjang Belum Unggah"
+                className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-amber-500 focus:border-amber-500 outline-none transition"
+              >
+                <option value="all">Semua Jenjang</option>
+                <option value="KB_PAUD">KB / PAUD</option>
+                <option value="TK">TK</option>
+                <option value="SPS_POSYANDU">SPS / Posyandu</option>
+                <option value="TPA">TPA</option>
+                <option value="PAUD">PAUD (Khusus)</option>
+                <option value="KB">KB (Khusus)</option>
+                <option value="SPS">SPS (Khusus)</option>
+                <option value="Posyandu">Posyandu (Khusus)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Tabel Daftar Lembaga Belum Unggah */}
+          {filteredBelumUnggahList.length === 0 ? (
+            <div className="py-10 px-4 text-center rounded-xl border border-slate-200 bg-slate-50/60">
+              {belumUnggahLembaga.length === 0 ? (
+                <div className="space-y-1.5 text-emerald-700">
+                  <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-600" />
+                  <p className="font-semibold text-sm">
+                    Semua lembaga sudah mengunggah data!
+                  </p>
+                  <p className="text-slate-500 text-xs">
+                    Tidak ada lembaga yang menunggu penagihan data dalam cakupan Anda.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2 text-slate-500">
+                  <p>
+                    Tidak ada lembaga belum unggah yang sesuai dengan filter atau kata kunci pencarian.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleResetBelumUnggahFilters}
+                    className="inline-flex items-center gap-1 text-amber-700 hover:underline font-semibold"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset Filter Modal
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto max-h-[48vh]">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-700 font-semibold">
+                    <tr>
+                      <th className="py-2.5 px-3 text-center w-10">No</th>
+                      <th className="py-2.5 px-3">Nama Lembaga</th>
+                      <th className="py-2.5 px-3">Jenjang</th>
+                      <th className="py-2.5 px-3">Kecamatan</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Operator / Email</th>
+                      <th className="py-2.5 px-3">Kontak (Telp / WA)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {filteredBelumUnggahList.map(
+                      ({ lembaga: lem, operators, ptkContact }, idx) => {
+                        const lemKontak = String(lem.kontak || '').trim();
+                        const hasLemKontak = Boolean(lemKontak && lemKontak !== '-');
+                        const waLemUrl = hasLemKontak
+                          ? toWhatsAppUrl(lemKontak)
+                          : null;
+                        const hasPtkKontak =
+                          Boolean(ptkContact?.no_whatsapp) &&
+                          ptkContact?.no_whatsapp !== lemKontak;
+                        const waPtkUrl = hasPtkKontak
+                          ? toWhatsAppUrl(ptkContact?.no_whatsapp)
+                          : null;
+
+                        return (
+                          <tr
+                            key={lem.id}
+                            className="hover:bg-amber-50/40 transition-colors align-top"
+                          >
+                            <td className="py-2.5 px-3 text-center text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold text-slate-900">
+                                {lem.nama}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                {lem.status} • NPSN: {lem.npsn || '-'} • Desa{' '}
+                                {lem.desa || '-'}
+                              </div>
+                              {!lem.aktif && (
+                                <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
+                                  Lembaga Nonaktif
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <JenjangBadge jenjang={lem.jenjang} />
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700">
+                              {lem.kecamatan_nama || '-'}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <Badge variant="warning">Belum Unggah</Badge>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              {operators.length > 0 ? (
+                                <div className="space-y-1">
+                                  {operators.map((op, opIdx) => (
+                                    <div
+                                      key={op.id || op.email || opIdx}
+                                      className="leading-tight"
+                                    >
+                                      <div className="font-medium text-slate-800 inline-flex items-center gap-1">
+                                        <UserCheck className="w-3 h-3 text-slate-400 shrink-0" />
+                                        <span>{op.nama || 'Operator'}</span>
+                                        {op.aktif === false && (
+                                          <span className="text-[10px] text-rose-600 font-semibold">
+                                            (Nonaktif)
+                                          </span>
+                                        )}
+                                      </div>
+                                      {op.email && (
+                                        <div>
+                                          <a
+                                            href={`mailto:${op.email}`}
+                                            className="text-[11px] text-blue-700 hover:underline inline-flex items-center gap-1 break-all"
+                                          >
+                                            <Mail className="w-3 h-3 shrink-0" />
+                                            <span>{op.email}</span>
+                                          </a>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-slate-400">
+                                  <p>Belum ada akun operator</p>
+                                  {isAdminDinas && (
+                                    <Link
+                                      href="/pengguna"
+                                      className="text-blue-700 hover:underline font-semibold"
+                                    >
+                                      Kelola Akun →
+                                    </Link>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="space-y-1">
+                                {hasLemKontak ? (
+                                  <div className="inline-flex items-center gap-1 text-slate-800 font-medium">
+                                    <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                                    {waLemUrl ? (
+                                      <a
+                                        href={waLemUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Hubungi via WhatsApp"
+                                        className="text-emerald-700 hover:underline font-semibold"
+                                      >
+                                        {lemKontak}
+                                      </a>
+                                    ) : (
+                                      <span>{lemKontak}</span>
+                                    )}
+                                  </div>
+                                ) : null}
+
+                                {hasPtkKontak && ptkContact && (
+                                  <div className="text-[11px] text-slate-600">
+                                    <span className="text-slate-500">
+                                      {ptkContact.jabatan}:{' '}
+                                    </span>
+                                    {waPtkUrl ? (
+                                      <a
+                                        href={waPtkUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={`Hubungi ${ptkContact.nama} via WhatsApp`}
+                                        className="text-emerald-700 hover:underline font-medium"
+                                      >
+                                        {ptkContact.no_whatsapp}
+                                      </a>
+                                    ) : (
+                                      <span>{ptkContact.no_whatsapp}</span>
+                                    )}
+                                  </div>
+                                )}
+
+                                {!hasLemKontak && !hasPtkKontak && (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      }
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Footer Modal */}
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-500">
+              Total ditampilkan:{' '}
+              <strong className="text-slate-800">
+                {filteredBelumUnggahList.length}
+              </strong>{' '}
+              lembaga belum unggah data.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={filteredBelumUnggahList.length === 0}
+                onClick={handleCopyBelumUnggahList}
+                leftIcon={
+                  copiedBelumUnggahList ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )
+                }
+              >
+                {copiedBelumUnggahList ? 'Daftar Tersalin' : 'Salin Daftar'}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => setIsBelumUnggahModalOpen(false)}
+              >
+                Tutup
+              </Button>
+            </div>
           </div>
         </div>
       </Modal>
