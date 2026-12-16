@@ -213,3 +213,20 @@ export interface BulkImportResult {
   invalidCount: number;
   existingDetails: string[];
 }
+
+export interface ParsedUserImportRow {
+  rowNumber: number;
+  nama: string;
+  email: string;
+  password: string;
+  isDefaultPassword: boolean;
+  role: 'admin_dinas' | 'admin_kecamatan' | 'operator_sekolah';
+  kecamatan_nama: string;
+  kecamatan_id: string | null;
+  naungan: AdminKecamatanJenjangScope | null;
+  lembaga_nama: string;
+  jenjang_lembaga: Jenjang;
+  isValid: boolean;
+  errors: string[];
+  warnings: string[];
+}

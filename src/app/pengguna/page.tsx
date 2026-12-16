@@ -16,12 +16,18 @@ import {
   Download,
   Printer,
   Pencil,
+  UploadCloud,
 } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { ImportResultModal } from '@/components/ui/ImportResultModal';
+import {
+  UserImportModal,
+  ImportedUserRecord,
+} from '@/components/pengguna/UserImportModal';
 import {
   TablePaginationControls,
   TableRowLimitBar,
@@ -35,6 +41,7 @@ import {
   Lembaga,
   Jenjang,
   AdminKecamatanJenjangScope,
+  BulkImportResult,
   normalizeRole,
   normalizeAdminKecamatanScope,
   getAdminKecamatanScopeLabel,
@@ -213,6 +220,9 @@ export default function PenggunaPage() {
 
   // Modal, Loading & Notifikasi
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
+  const [isImportResultOpen, setIsImportResultOpen] = useState(false);
   const [editTargetUser, setEditTargetUser] = useState<ManagedUser | null>(null);
   const [resetTargetUser, setResetTargetUser] = useState<ManagedUser | null>(null);
   const [deleteTargetUser, setDeleteTargetUser] = useState<ManagedUser | null>(null);
@@ -1289,6 +1299,21 @@ export default function PenggunaPage() {
             leftIcon={<Printer className="w-4 h-4" />}
           >
             Cetak / PDF
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void (async () => {
+                await AppDataStore.syncFromSupabase(true);
+                setKecamatanList(AppDataStore.getKecamatan());
+                setLembagaList(AppDataStore.getLembagaList());
+                setIsImportModalOpen(true);
+              })();
+            }}
+            leftIcon={<UploadCloud className="w-4 h-4" />}
+          >
+            Import Akun
           </Button>
           <Button
             variant="primary"
@@ -2414,6 +2439,42 @@ export default function PenggunaPage() {
           </div>
         </div>
       </Modal>
+
+      <UserImportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        kecamatanList={kecamatanList}
+        lembagaList={lembagaList}
+        existingUsers={usersList}
+        currentUser={currentUser}
+        onImported={async (
+          res: BulkImportResult,
+          createdUsers: ImportedUserRecord[]
+        ) => {
+          if (createdUsers.length > 0) {
+            clearDeletedKeys(
+              createdUsers.flatMap((u) => [u.email || '', u.id || ''])
+            );
+            persistUsers([...createdUsers, ...usersList]);
+          }
+          await loadData();
+          setImportResult(res);
+          setIsImportResultOpen(true);
+          if (res.insertedCount > 0) {
+            showToast(
+              `${res.insertedCount} akun baru berhasil diimpor ke sistem.`
+            );
+          }
+        }}
+      />
+
+      <ImportResultModal
+        isOpen={isImportResultOpen}
+        onClose={() => setIsImportResultOpen(false)}
+        title="Hasil Import Akun Pengguna"
+        entityLabel="akun"
+        result={importResult}
+      />
     </AppLayout>
   );
 }
