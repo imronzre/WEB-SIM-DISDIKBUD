@@ -6,9 +6,16 @@ import { Lock, Mail, ShieldCheck, AlertCircle, Eye, EyeOff } from 'lucide-react'
 import { Button } from '@/components/ui/Button';
 import { AppDataStore, DEMO_PROFILES, getKecamatanProfiles } from '@/lib/store';
 import { isSupabaseConfigured, createClient } from '@/lib/supabase/client';
-import { normalizeRole, UserProfile } from '@/lib/types';
+import {
+  AdminKecamatanJenjangScope,
+  getAdminKecamatanScopeLabel,
+  normalizeAdminKecamatanScope,
+  normalizeRole,
+  UserProfile,
+} from '@/lib/types';
 
 type LoginRole = 'admin_dinas' | 'admin_kecamatan' | 'operator_sekolah';
+type SelectedKecScope = 'auto' | AdminKecamatanJenjangScope;
 
 function findLocalManagedUser(email: string): Partial<UserProfile> | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -25,6 +32,8 @@ function findLocalManagedUser(email: string): Partial<UserProfile> | undefined {
 export default function LoginPage() {
   const router = useRouter();
   const [selectedRole, setSelectedRole] = useState<LoginRole>('admin_dinas');
+  const [selectedKecScope, setSelectedKecScope] =
+    useState<SelectedKecScope>('auto');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -98,6 +107,34 @@ export default function LoginPage() {
           return;
         }
 
+        const rawProfileScope = (
+          profile as Record<string, unknown> | null
+        )?.jenjang_scope;
+        const resolvedJenjangScope =
+          resolvedRole === 'admin_kecamatan'
+            ? normalizeAdminKecamatanScope(
+                rawProfileScope ??
+                  meta.jenjang_scope ??
+                  localSaved?.jenjang_scope ??
+                  matchedKecProfile?.jenjang_scope
+              )
+            : null;
+
+        if (resolvedRole === 'admin_kecamatan' && selectedKecScope !== 'auto') {
+          if (resolvedJenjangScope !== selectedKecScope) {
+            await supabase.auth.signOut();
+            const actualLabel = getAdminKecamatanScopeLabel(resolvedJenjangScope);
+            const expectedLabel = getAdminKecamatanScopeLabel(selectedKecScope);
+            setErrorMsg(
+              actualLabel
+                ? `Akun ini terikat pada kelompok naungan ${actualLabel}, bukan ${expectedLabel}.`
+                : `Akun kecamatan ini belum memiliki kelompok naungan khusus. Pilih "Otomatis Sesuai Akun Terdaftar" untuk masuk.`
+            );
+            setLoading(false);
+            return;
+          }
+        }
+
         const resolvedNama =
           profile?.nama ||
           meta.nama ||
@@ -142,6 +179,7 @@ export default function LoginPage() {
           kecamatan_nama: resolvedKecNama,
           lembaga_id: resolvedLemId,
           lembaga_nama: resolvedLemNama,
+          jenjang_scope: resolvedJenjangScope,
         };
 
         const finalUser = await AppDataStore.ensureOperatorLembaga(initialUser);
@@ -151,6 +189,7 @@ export default function LoginPage() {
         return;
       }
 
+      const localSaved = findLocalManagedUser(cleanEmail);
       const matchedProfile =
         Object.values(DEMO_PROFILES).find(
           (p) =>
@@ -159,6 +198,14 @@ export default function LoginPage() {
         ) ||
         (matchedKecProfile && normalizeRole(matchedKecProfile.role) === selectedRole
           ? matchedKecProfile
+          : undefined) ||
+        (localSaved &&
+        localSaved.id &&
+        localSaved.nama &&
+        localSaved.email &&
+        localSaved.role &&
+        normalizeRole(localSaved.role) === selectedRole
+          ? (localSaved as UserProfile)
           : undefined);
 
       if (!matchedProfile) {
@@ -167,10 +214,29 @@ export default function LoginPage() {
         return;
       }
 
+      const demoScope =
+        selectedRole === 'admin_kecamatan'
+          ? normalizeAdminKecamatanScope(matchedProfile.jenjang_scope)
+          : null;
+      if (selectedRole === 'admin_kecamatan' && selectedKecScope !== 'auto') {
+        if (demoScope !== selectedKecScope) {
+          const actualLabel = getAdminKecamatanScopeLabel(demoScope);
+          const expectedLabel = getAdminKecamatanScopeLabel(selectedKecScope);
+          setErrorMsg(
+            actualLabel
+              ? `Akun ini terikat pada kelompok naungan ${actualLabel}, bukan ${expectedLabel}.`
+              : `Akun kecamatan ini belum memiliki kelompok naungan khusus. Pilih "Otomatis Sesuai Akun Terdaftar" untuk masuk.`
+          );
+          setLoading(false);
+          return;
+        }
+      }
+
       await AppDataStore.setCurrentUser(
         {
           ...matchedProfile,
           role: selectedRole,
+          jenjang_scope: demoScope,
         },
         true
       );
@@ -213,14 +279,46 @@ export default function LoginPage() {
             </label>
             <select
               value={selectedRole}
-              onChange={(e) => setSelectedRole(e.target.value as LoginRole)}
+              onChange={(e) => {
+                const next = e.target.value as LoginRole;
+                setSelectedRole(next);
+                if (next !== 'admin_kecamatan') {
+                  setSelectedKecScope('auto');
+                }
+              }}
               className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-800 font-medium focus:ring-1 focus:ring-blue-600 outline-none"
             >
               <option value="admin_dinas">Admin Dinas</option>
-              <option value="admin_kecamatan">Admin Kecamatan</option>
+              <option value="admin_kecamatan">
+                Admin Kecamatan (TK / Gabungan KB, SPS, TPA)
+              </option>
               <option value="operator_sekolah">Operator Sekolah</option>
             </select>
           </div>
+
+          {selectedRole === 'admin_kecamatan' && (
+            <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+              <label className="block font-semibold text-slate-700">
+                Kelompok Naungan Kecamatan
+              </label>
+              <select
+                value={selectedKecScope}
+                onChange={(e) =>
+                  setSelectedKecScope(e.target.value as SelectedKecScope)
+                }
+                className="w-full border border-amber-300 rounded-lg px-3 py-2 bg-white text-slate-800 font-medium focus:ring-1 focus:ring-amber-500 outline-none"
+              >
+                <option value="auto">Otomatis Sesuai Akun Terdaftar</option>
+                <option value="tk">TK Saja (Khusus Jenjang TK)</option>
+                <option value="kb_sps_tpa">Gabungan KB, SPS, dan TPA</option>
+              </select>
+              <p className="text-[11px] text-amber-900/90 leading-relaxed">
+                Admin kecamatan dibagi 2 kelompok: khusus <strong>TK</strong> dan
+                gabungan <strong>KB, SPS, TPA</strong>. Pilih otomatis atau sesuaikan
+                dengan naungan akun kecamatan Anda.
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="block font-semibold text-slate-700 mb-1">

@@ -15,6 +15,9 @@ import {
   Kecamatan,
   UserProfile,
   normalizeRole,
+  normalizeAdminKecamatanScope,
+  getAdminKecamatanScopeLabel,
+  isJenjangAllowedForScope,
 } from '@/lib/types';
 import { formatDateIndo, calculateAge } from '@/lib/utils';
 import { exportSiswaToExcel } from '@/lib/excel';
@@ -107,11 +110,14 @@ export default function LaporanPage() {
       setCurrentUser(user);
       const ownKecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
       const ownKecName = (user.kecamatan_nama ?? '').trim().toLowerCase();
+      const adminScope = normalizeAdminKecamatanScope(user.jenjang_scope);
+      const allLembagaById = new Map(allLembaga.map((item) => [String(item.id), item]));
       const kecLembaga = allLembaga.filter(
         (item) =>
-          (ownKecId && String(item.kecamatan_id) === ownKecId) ||
-          (ownKecName &&
-            (item.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName)
+          ((ownKecId && String(item.kecamatan_id) === ownKecId) ||
+            (ownKecName &&
+              (item.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName)) &&
+          isJenjangAllowedForScope(item.jenjang, adminScope)
       );
       const allowedLembagaIds = new Set(kecLembaga.map((item) => String(item.id)));
 
@@ -124,13 +130,20 @@ export default function LaporanPage() {
         )
       );
       setSiswaList(
-        allSiswa.filter(
-          (s) =>
+        allSiswa.filter((s) => {
+          const matchKec =
             (ownKecId && String(s.kecamatan_id) === ownKecId) ||
             (ownKecName &&
               (s.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName) ||
-            allowedLembagaIds.has(String(s.lembaga_id))
-        )
+            allowedLembagaIds.has(String(s.lembaga_id));
+          if (!matchKec) return false;
+          if (!adminScope) return true;
+          const resolvedJenjang =
+            s.jenjang || allLembagaById.get(String(s.lembaga_id))?.jenjang;
+          return resolvedJenjang
+            ? isJenjangAllowedForScope(resolvedJenjang, adminScope)
+            : allowedLembagaIds.has(String(s.lembaga_id));
+        })
       );
       setFilterKecamatan(ownKecId || 'none');
       setFilterLembaga('all');
@@ -157,9 +170,17 @@ export default function LaporanPage() {
   if (!currentUser) return null;
 
   const role = normalizeRole(currentUser.role);
+  const adminKecScope =
+    role === 'admin_kecamatan'
+      ? normalizeAdminKecamatanScope(currentUser.jenjang_scope)
+      : null;
+  const adminKecScopeLabel = getAdminKecamatanScopeLabel(adminKecScope);
   const ownSchool = role === 'operator_sekolah' ? lembagaList[0] : undefined;
   const effectiveOperatorLembagaId =
     ownSchool?.id || currentUser.lembaga_id || '';
+  const lembagaJenjangById = new Map(
+    lembagaList.map((l) => [String(l.id), l.jenjang])
+  );
 
   // Filtered Siswa (dengan pengaman mutlak per lembaga_id & role)
   const filteredSiswa = siswaList
@@ -182,6 +203,14 @@ export default function LaporanPage() {
           (ownKecId && String(s.kecamatan_id) === ownKecId) ||
           allowedLembagaIds.has(String(s.lembaga_id));
         if (!matchKec) return false;
+        if (adminKecScope) {
+          const resolvedJenjang =
+            s.jenjang || lembagaJenjangById.get(String(s.lembaga_id));
+          const matchScope = resolvedJenjang
+            ? isJenjangAllowedForScope(resolvedJenjang, adminKecScope)
+            : allowedLembagaIds.has(String(s.lembaga_id));
+          if (!matchScope) return false;
+        }
       }
 
       if (
@@ -285,7 +314,7 @@ export default function LaporanPage() {
     namaLembagaHeader !== 'Semua Lembaga'
       ? namaLembagaHeader
       : namaKecamatanHeader !== 'Semua Kecamatan'
-        ? namaKecamatanHeader
+        ? `${namaKecamatanHeader}${adminKecScopeLabel ? ` (${adminKecScopeLabel})` : ''}`
         : 'Kabupaten Boyolali';
   const reportTitle = `LAPORAN DATA PESERTA DIDIK PAUDNI — ${reportScopeLabel}${
     filterJenjang !== 'all' ? ` (JENJANG ${filterJenjang})` : ''
@@ -338,7 +367,7 @@ export default function LaporanPage() {
         role === 'operator_sekolah'
           ? `Cetak dan ekspor laporan peserta didik ${namaLembagaHeader}`
           : role === 'admin_kecamatan'
-            ? `Cetak dan ekspor laporan peserta didik wilayah ${namaKecamatanHeader}`
+            ? `Cetak dan ekspor laporan peserta didik${adminKecScopeLabel ? ` naungan ${adminKecScopeLabel}` : ''} wilayah ${namaKecamatanHeader}`
             : 'Cetak dan ekspor dokumen laporan data peserta didik sesuai format standar dinas'
       }
       breadcrumbs={[{ label: 'Laporan' }]}
@@ -409,13 +438,25 @@ export default function LaporanPage() {
                   onChange={(e) => setFilterJenjang(e.target.value)}
                   className="w-full text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white text-slate-700 outline-none focus:ring-1 focus:ring-blue-600"
                 >
-                  <option value="all">Semua Jenjang</option>
-                  <option value="TK">TK (Taman Kanak-Kanak)</option>
-                  <option value="PAUD">PAUD</option>
-                  <option value="Posyandu">Posyandu</option>
-                  <option value="KB">KB (Kelompok Bermain)</option>
-                  <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
-                  <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                  <option value="all">
+                    {adminKecScope === 'tk'
+                      ? 'Semua (Khusus TK)'
+                      : adminKecScope === 'kb_sps_tpa'
+                        ? 'Semua (KB, SPS, TPA)'
+                        : 'Semua Jenjang'}
+                  </option>
+                  {adminKecScope !== 'kb_sps_tpa' && (
+                    <option value="TK">TK (Taman Kanak-Kanak)</option>
+                  )}
+                  {adminKecScope !== 'tk' && (
+                    <>
+                      <option value="PAUD">PAUD</option>
+                      <option value="Posyandu">Posyandu</option>
+                      <option value="KB">KB (Kelompok Bermain)</option>
+                      <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
+                      <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                    </>
+                  )}
                 </select>
               </div>
             </div>

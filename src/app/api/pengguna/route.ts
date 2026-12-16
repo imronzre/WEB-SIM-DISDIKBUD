@@ -8,7 +8,11 @@ import {
     listAllAuthUsers,
     deleteUserAccountEverywhere,
 } from '@/lib/supabase/admin';
-import { normalizeRole } from '@/lib/types';
+import {
+    AdminKecamatanJenjangScope,
+    normalizeAdminKecamatanScope,
+    normalizeRole,
+} from '@/lib/types';
 
 async function resolveAccountScope(
     supabaseAdmin: AdminSupabaseClient,
@@ -19,6 +23,7 @@ async function resolveAccountScope(
         lembaga_id?: unknown;
         lembaga_nama?: unknown;
         jenjang?: unknown;
+        jenjang_scope?: unknown;
     }
 ) {
     const normalizedRole = normalizeRole(String(input.role || 'operator_sekolah'));
@@ -30,6 +35,7 @@ async function resolveAccountScope(
             kecamatan_nama: null as string | null,
             lembaga_id: null as string | null,
             lembaga_nama: null as string | null,
+            jenjang_scope: null as AdminKecamatanJenjangScope | null,
         };
     }
 
@@ -77,6 +83,7 @@ async function resolveAccountScope(
             kecamatan_nama: resolvedKecNama,
             lembaga_id: null as string | null,
             lembaga_nama: null as string | null,
+            jenjang_scope: normalizeAdminKecamatanScope(input.jenjang_scope),
         };
     }
 
@@ -184,6 +191,7 @@ async function resolveAccountScope(
         kecamatan_nama: resolvedKecNama,
         lembaga_id: resolvedLemUuid,
         lembaga_nama: resolvedLemNama,
+        jenjang_scope: null as AdminKecamatanJenjangScope | null,
     };
 }
 
@@ -264,11 +272,22 @@ export async function GET() {
             profileRows = (withStatusQuery.data || []) as Record<string, unknown>[];
         }
 
-        const [{ data: kecRows }, { data: lemRows }, allAuthUsers] = await Promise.all([
+        const [{ data: kecRows }, { data: lemRows }, { data: scopeRows, error: scopeErr }, allAuthUsers] = await Promise.all([
             supabaseAdmin.from('kecamatan').select('id, nama'),
             supabaseAdmin.from('lembaga').select('id, nama, kecamatan_id'),
+            supabaseAdmin.from('profiles').select('id, jenjang_scope'),
             listAllAuthUsers(supabaseAdmin),
         ]);
+
+        const scopeById = new Map<string, AdminKecamatanJenjangScope>();
+        if (!scopeErr && Array.isArray(scopeRows)) {
+            for (const sr of scopeRows as Array<{ id?: unknown; jenjang_scope?: unknown }>) {
+                const parsedScope = normalizeAdminKecamatanScope(sr?.jenjang_scope);
+                if (sr?.id && parsedScope) {
+                    scopeById.set(String(sr.id), parsedScope);
+                }
+            }
+        }
 
         const kecNamaById = new Map<string, string>(
             (kecRows || []).map((k) => [String(k.id), String(k.nama || '')])
@@ -378,11 +397,18 @@ export async function GET() {
                     ? false
                     : true;
 
+            const resolvedRoleValue =
+                row.role || (typeof meta.role === 'string' ? meta.role : 'operator_sekolah');
+            const resolvedJenjangScope =
+                normalizeRole(String(resolvedRoleValue)) === 'admin_kecamatan'
+                    ? scopeById.get(id) || normalizeAdminKecamatanScope(meta.jenjang_scope)
+                    : null;
+
             return {
                 id,
                 email: authUser?.email || (typeof row.email === 'string' ? row.email : '') || '',
                 nama: row.nama || (typeof meta.nama === 'string' ? meta.nama : ''),
-                role: row.role || (typeof meta.role === 'string' ? meta.role : 'operator_sekolah'),
+                role: resolvedRoleValue,
                 kecamatan_id: resolvedKecId,
                 kecamatan_nama:
                     kec?.nama ||
@@ -393,6 +419,7 @@ export async function GET() {
                     lem?.nama ||
                     fallbackLemObj?.nama ||
                     (typeof meta.lembaga_nama === 'string' ? meta.lembaga_nama : null),
+                jenjang_scope: resolvedJenjangScope,
                 password_status: resolvedStatus,
                 aktif: resolvedAktif,
                 created_at: row.created_at ?? authUser?.created_at ?? new Date().toISOString(),
@@ -427,6 +454,7 @@ export async function POST(req: NextRequest) {
             lembaga_id,
             lembaga_nama,
             jenjang,
+            jenjang_scope,
         } = body;
         const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
         const cleanNama = typeof nama === 'string' ? nama.trim() : '';
@@ -463,6 +491,7 @@ export async function POST(req: NextRequest) {
             lembaga_id,
             lembaga_nama,
             jenjang,
+            jenjang_scope,
         });
 
         const passwordStatus = resolvedPassword === '123456' ? 'default' : 'changed';
@@ -481,6 +510,7 @@ export async function POST(req: NextRequest) {
                     kecamatan_nama: scope.kecamatan_nama,
                     lembaga_id: scope.lembaga_id,
                     lembaga_nama: scope.lembaga_nama,
+                    jenjang_scope: scope.jenjang_scope,
                 },
             });
 
@@ -502,24 +532,33 @@ export async function POST(req: NextRequest) {
             aktif: true,
         };
 
-        const { error: profileErr } = await supabaseAdmin
+        const { error: profileScopeErr } = await supabaseAdmin
             .from('profiles')
-            .upsert(payloadWithStatus);
+            .upsert({
+                ...payloadWithStatus,
+                jenjang_scope: scope.jenjang_scope,
+            });
 
-        if (profileErr) {
-            const { error: fallbackProfileErr } = await supabaseAdmin
+        if (profileScopeErr) {
+            const { error: profileErr } = await supabaseAdmin
                 .from('profiles')
-                .upsert({
-                    id: created.user.id,
-                    email: cleanEmail,
-                    nama: cleanNama,
-                    role: scope.role,
-                    kecamatan_id: scope.kecamatan_id,
-                    lembaga_id: scope.lembaga_id,
-                });
+                .upsert(payloadWithStatus);
 
-            if (fallbackProfileErr) {
-                return NextResponse.json({ error: fallbackProfileErr.message }, { status: 400 });
+            if (profileErr) {
+                const { error: fallbackProfileErr } = await supabaseAdmin
+                    .from('profiles')
+                    .upsert({
+                        id: created.user.id,
+                        email: cleanEmail,
+                        nama: cleanNama,
+                        role: scope.role,
+                        kecamatan_id: scope.kecamatan_id,
+                        lembaga_id: scope.lembaga_id,
+                    });
+
+                if (fallbackProfileErr) {
+                    return NextResponse.json({ error: fallbackProfileErr.message }, { status: 400 });
+                }
             }
         }
 
@@ -531,6 +570,7 @@ export async function POST(req: NextRequest) {
             kecamatan_nama: scope.kecamatan_nama,
             lembaga_id: scope.lembaga_id,
             lembaga_nama: scope.lembaga_nama,
+            jenjang_scope: scope.jenjang_scope,
         });
     } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : 'Terjadi kesalahan server.';
@@ -590,6 +630,7 @@ export async function PUT(req: NextRequest) {
             lembaga_id: body?.lembaga_id,
             lembaga_nama: body?.lembaga_nama,
             jenjang: body?.jenjang,
+            jenjang_scope: body?.jenjang_scope,
         });
 
         if (requesterId && requesterId === cleanId) {
@@ -653,6 +694,7 @@ export async function PUT(req: NextRequest) {
             kecamatan_nama: scope.kecamatan_nama,
             lembaga_id: scope.lembaga_id,
             lembaga_nama: scope.lembaga_nama,
+            jenjang_scope: scope.jenjang_scope,
             password_status: nextPasswordStatus,
             aktif: nextAktif,
         };
@@ -692,24 +734,36 @@ export async function PUT(req: NextRequest) {
             lembaga_id: scope.lembaga_id,
         };
 
-        const { error: profErr } = await supabaseAdmin
+        const { error: profScopeErr } = await supabaseAdmin
             .from('profiles')
             .upsert({
                 ...baseProfilePayload,
                 password_status: nextPasswordStatus,
                 aktif: nextAktif,
+                jenjang_scope: scope.jenjang_scope,
                 updated_at: nowIso,
             });
 
-        if (profErr) {
-            const { error: fallbackProfErr } = await supabaseAdmin
+        if (profScopeErr) {
+            const { error: profErr } = await supabaseAdmin
                 .from('profiles')
-                .upsert(baseProfilePayload);
-            if (fallbackProfErr) {
-                return NextResponse.json(
-                    { error: fallbackProfErr.message },
-                    { status: 400 }
-                );
+                .upsert({
+                    ...baseProfilePayload,
+                    password_status: nextPasswordStatus,
+                    aktif: nextAktif,
+                    updated_at: nowIso,
+                });
+
+            if (profErr) {
+                const { error: fallbackProfErr } = await supabaseAdmin
+                    .from('profiles')
+                    .upsert(baseProfilePayload);
+                if (fallbackProfErr) {
+                    return NextResponse.json(
+                        { error: fallbackProfErr.message },
+                        { status: 400 }
+                    );
+                }
             }
         }
 
@@ -725,6 +779,7 @@ export async function PUT(req: NextRequest) {
                 kecamatan_nama: scope.kecamatan_nama,
                 lembaga_id: scope.lembaga_id,
                 lembaga_nama: scope.lembaga_nama,
+                jenjang_scope: scope.jenjang_scope,
                 password_status: nextPasswordStatus,
                 aktif: nextAktif,
             },

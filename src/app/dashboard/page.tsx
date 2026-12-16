@@ -46,6 +46,9 @@ import {
   StatusLembaga,
   BulkImportResult,
   normalizeRole,
+  normalizeAdminKecamatanScope,
+  getAdminKecamatanScopeLabel,
+  isJenjangAllowedForScope,
 } from '@/lib/types';
 
 type JenjangType = 'KB' | 'TK' | 'SPS' | 'TPA';
@@ -302,11 +305,13 @@ export default function DashboardPage() {
       setCurrentUser(user);
       const targetKecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
       const targetKecName = (user.kecamatan_nama ?? '').trim().toLowerCase();
+      const adminScope = normalizeAdminKecamatanScope(user.jenjang_scope);
       const kecSchools = allLembaga.filter(
         (item) =>
-          (targetKecId && String(item.kecamatan_id) === targetKecId) ||
-          (targetKecName &&
-            (item.kecamatan_nama ?? '').trim().toLowerCase() === targetKecName)
+          ((targetKecId && String(item.kecamatan_id) === targetKecId) ||
+            (targetKecName &&
+              (item.kecamatan_nama ?? '').trim().toLowerCase() === targetKecName)) &&
+          isJenjangAllowedForScope(item.jenjang, adminScope)
       );
 
       setScopedLembaga(kecSchools);
@@ -661,6 +666,11 @@ export default function DashboardPage() {
   if (!currentUser) return null;
 
   const ownSchool = role === 'operator_sekolah' ? scopedLembaga[0] : undefined;
+  const adminKecScope =
+    role === 'admin_kecamatan'
+      ? normalizeAdminKecamatanScope(currentUser.jenjang_scope)
+      : null;
+  const adminKecScopeLabel = getAdminKecamatanScopeLabel(adminKecScope);
 
   const focusedKecObj = scopedKecamatan.find(
     (k) => String(k.id) === String(focusedKec)
@@ -669,7 +679,9 @@ export default function DashboardPage() {
     role === 'operator_sekolah'
       ? ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'Lembaga'
       : role === 'admin_kecamatan'
-        ? `Kecamatan ${currentUser.kecamatan_nama || scopedKecamatan[0]?.nama || '-'}`
+        ? `Kecamatan ${currentUser.kecamatan_nama || scopedKecamatan[0]?.nama || '-'}${
+            adminKecScopeLabel ? ` (${adminKecScopeLabel})` : ''
+          }`
         : focusedKec !== 'all' && focusedKecObj
           ? `Kecamatan ${focusedKecObj.nama}`
           : 'Kabupaten Boyolali';
@@ -732,7 +744,9 @@ export default function DashboardPage() {
             ?.nama || '-'
         }`
       : role === 'admin_kecamatan'
-        ? `Kec. ${currentUser.kecamatan_nama || scopedKecamatan[0]?.nama || '-'}`
+        ? `Kec. ${currentUser.kecamatan_nama || scopedKecamatan[0]?.nama || '-'}${
+            adminKecScopeLabel ? ` (${adminKecScopeLabel})` : ''
+          }`
         : 'Semua Kecamatan';
 
   const handleCopyBelumUnggahList = async () => {
@@ -1009,7 +1023,7 @@ export default function DashboardPage() {
         role === 'admin_dinas'
           ? 'Ringkasan data peserta didik dan rekapitulasi 22 kecamatan se-Kabupaten Boyolali'
           : role === 'admin_kecamatan'
-            ? `Rekapitulasi dan data sekolah di Kecamatan ${currentUser.kecamatan_nama || ''}`
+            ? `Rekapitulasi dan data lembaga${adminKecScopeLabel ? ` naungan ${adminKecScopeLabel}` : ''} di Kecamatan ${currentUser.kecamatan_nama || ''}`
             : `Rekapitulasi & pengelolaan data ${ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'lembaga yang Anda ampu'}`
       }
     >
@@ -1025,7 +1039,11 @@ export default function DashboardPage() {
                 {stats.totalSiswa.toLocaleString('id-ID')}
               </h3>
               <p className="text-[11px] text-blue-700 font-medium mt-1">
-                KB: {stats.siswaKB} • TK: {stats.siswaTK} • SPS: {stats.siswaSPS} • TPA: {stats.siswaTPA}
+                {adminKecScope === 'tk'
+                  ? `TK: ${stats.siswaTK} (Naungan TK)`
+                  : adminKecScope === 'kb_sps_tpa'
+                    ? `KB: ${stats.siswaKB} • SPS: ${stats.siswaSPS} • TPA: ${stats.siswaTPA}`
+                    : `KB: ${stats.siswaKB} • TK: ${stats.siswaTK} • SPS: ${stats.siswaSPS} • TPA: ${stats.siswaTPA}`}
               </p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20">
@@ -1046,7 +1064,11 @@ export default function DashboardPage() {
               <p className="text-[11px] text-indigo-600 mt-1">
                 {role === 'operator_sekolah'
                   ? 'Lembaga yang Anda ampu'
-                  : 'KB, TK, SPS, dan TPA'}
+                  : adminKecScope === 'tk'
+                    ? 'Khusus jenjang TK'
+                    : adminKecScope === 'kb_sps_tpa'
+                      ? 'Gabungan KB, SPS, dan TPA'
+                      : 'KB, TK, SPS, dan TPA'}
               </p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/20">
@@ -1128,7 +1150,9 @@ export default function DashboardPage() {
                     {role === 'operator_sekolah'
                       ? '1. Rekapitulasi Kecamatan Lembaga Anda'
                       : role === 'admin_kecamatan'
-                        ? `1. Rekapitulasi Kecamatan ${currentUser.kecamatan_nama || ''}`
+                        ? `1. Rekapitulasi Kecamatan ${currentUser.kecamatan_nama || ''}${
+                            adminKecScopeLabel ? ` (${adminKecScopeLabel})` : ''
+                          }`
                         : '1. Rekapitulasi Data Lembaga & Siswa per Kecamatan'}
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5 leading-relaxed no-print">
@@ -1197,11 +1221,25 @@ export default function DashboardPage() {
                     aria-label="Jenjang Pendidikan"
                     className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none transition"
                   >
-                    <option value="all">Semua Jenjang</option>
-                    <option value="KB">KB (Kelompok Bermain)</option>
-                    <option value="TK">TK (Taman Kanak-Kanak)</option>
-                    <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
-                    <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                    <option value="all">
+                      {adminKecScope === 'tk'
+                        ? 'Semua (Khusus TK)'
+                        : adminKecScope === 'kb_sps_tpa'
+                          ? 'Semua (KB, SPS, TPA)'
+                          : 'Semua Jenjang'}
+                    </option>
+                    {adminKecScope !== 'tk' && (
+                      <option value="KB">KB (Kelompok Bermain)</option>
+                    )}
+                    {adminKecScope !== 'kb_sps_tpa' && (
+                      <option value="TK">TK (Taman Kanak-Kanak)</option>
+                    )}
+                    {adminKecScope !== 'tk' && (
+                      <>
+                        <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
+                        <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                      </>
+                    )}
                   </select>
                 </div>
               </div>
@@ -1608,13 +1646,25 @@ export default function DashboardPage() {
                         aria-label="Filter Jenjang Lembaga"
                         className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 focus:border-blue-600 outline-none transition"
                       >
-                        <option value="all">Semua Jenjang</option>
-                        <option value="TK">TK</option>
-                        <option value="PAUD">PAUD</option>
-                        <option value="Posyandu">Posyandu</option>
-                        <option value="KB">KB</option>
-                        <option value="SPS">SPS</option>
-                        <option value="TPA">TPA</option>
+                        <option value="all">
+                          {adminKecScope === 'tk'
+                            ? 'Semua (Khusus TK)'
+                            : adminKecScope === 'kb_sps_tpa'
+                              ? 'Semua (KB, SPS, TPA)'
+                              : 'Semua Jenjang'}
+                        </option>
+                        {adminKecScope !== 'kb_sps_tpa' && (
+                          <option value="TK">TK</option>
+                        )}
+                        {adminKecScope !== 'tk' && (
+                          <>
+                            <option value="PAUD">PAUD</option>
+                            <option value="Posyandu">Posyandu</option>
+                            <option value="KB">KB</option>
+                            <option value="SPS">SPS</option>
+                            <option value="TPA">TPA</option>
+                          </>
+                        )}
                       </select>
                     </div>
                   </div>
@@ -1851,77 +1901,85 @@ export default function DashboardPage() {
               </div>
             </div>
             <CardContent className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:hidden">
-              <div>
-                <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>KB / PAUD</span>
-                  <span>{stats.siswaKB} Siswa</span>
+              {adminKecScope !== 'tk' && (
+                <div>
+                  <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
+                    <span>KB / PAUD</span>
+                    <span>{stats.siswaKB} Siswa</span>
+                  </div>
+                  <div className="w-full bg-slate-100 rounded-full h-2.5">
+                    <div
+                      className="bg-purple-600 h-2.5 rounded-full"
+                      style={{
+                        width: `${stats.totalSiswa > 0
+                          ? (stats.siswaKB / stats.totalSiswa) * 100
+                          : 0
+                          }%`,
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="w-full bg-slate-100 rounded-full h-2.5">
-                  <div
-                    className="bg-purple-600 h-2.5 rounded-full"
-                    style={{
-                      width: `${stats.totalSiswa > 0
-                        ? (stats.siswaKB / stats.totalSiswa) * 100
-                        : 0
-                        }%`,
-                    }}
-                  />
-                </div>
-              </div>
+              )}
 
-              <div>
-                <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>TK</span>
-                  <span>{stats.siswaTK} Siswa</span>
+              {adminKecScope !== 'kb_sps_tpa' && (
+                <div>
+                  <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
+                    <span>TK</span>
+                    <span>{stats.siswaTK} Siswa</span>
+                  </div>
+                  <div className="w-full bg-slate-100 rounded-full h-2.5">
+                    <div
+                      className="bg-blue-600 h-2.5 rounded-full"
+                      style={{
+                        width: `${stats.totalSiswa > 0
+                          ? (stats.siswaTK / stats.totalSiswa) * 100
+                          : 0
+                          }%`,
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="w-full bg-slate-100 rounded-full h-2.5">
-                  <div
-                    className="bg-blue-600 h-2.5 rounded-full"
-                    style={{
-                      width: `${stats.totalSiswa > 0
-                        ? (stats.siswaTK / stats.totalSiswa) * 100
-                        : 0
-                        }%`,
-                    }}
-                  />
-                </div>
-              </div>
+              )}
 
-              <div>
-                <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>SPS / Posyandu</span>
-                  <span>{stats.siswaSPS} Siswa</span>
-                </div>
-                <div className="w-full bg-slate-100 rounded-full h-2.5">
-                  <div
-                    className="bg-amber-500 h-2.5 rounded-full"
-                    style={{
-                      width: `${stats.totalSiswa > 0
-                        ? (stats.siswaSPS / stats.totalSiswa) * 100
-                        : 0
-                        }%`,
-                    }}
-                  />
-                </div>
-              </div>
+              {adminKecScope !== 'tk' && (
+                <>
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
+                      <span>SPS / Posyandu</span>
+                      <span>{stats.siswaSPS} Siswa</span>
+                    </div>
+                    <div className="w-full bg-slate-100 rounded-full h-2.5">
+                      <div
+                        className="bg-amber-500 h-2.5 rounded-full"
+                        style={{
+                          width: `${stats.totalSiswa > 0
+                            ? (stats.siswaSPS / stats.totalSiswa) * 100
+                            : 0
+                            }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
 
-              <div>
-                <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
-                  <span>TPA</span>
-                  <span>{stats.siswaTPA} Siswa</span>
-                </div>
-                <div className="w-full bg-slate-100 rounded-full h-2.5">
-                  <div
-                    className="bg-emerald-600 h-2.5 rounded-full"
-                    style={{
-                      width: `${stats.totalSiswa > 0
-                        ? (stats.siswaTPA / stats.totalSiswa) * 100
-                        : 0
-                        }%`,
-                    }}
-                  />
-                </div>
-              </div>
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
+                      <span>TPA</span>
+                      <span>{stats.siswaTPA} Siswa</span>
+                    </div>
+                    <div className="w-full bg-slate-100 rounded-full h-2.5">
+                      <div
+                        className="bg-emerald-600 h-2.5 rounded-full"
+                        style={{
+                          width: `${stats.totalSiswa > 0
+                            ? (stats.siswaTPA / stats.totalSiswa) * 100
+                            : 0
+                            }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
             </CardContent>
 
             {/* Tabel Khusus Cetak PDF Distribusi Jenjang (Terpisah & Tanpa Header Pengantar) */}
@@ -1940,10 +1998,18 @@ export default function DashboardPage() {
                 </thead>
                 <tbody>
                   {[
-                    { label: 'KB / PAUD', count: stats.siswaKB },
-                    { label: 'TK', count: stats.siswaTK },
-                    { label: 'SPS / Posyandu', count: stats.siswaSPS },
-                    { label: 'TPA', count: stats.siswaTPA },
+                    ...(adminKecScope !== 'tk'
+                      ? [{ label: 'KB / PAUD', count: stats.siswaKB }]
+                      : []),
+                    ...(adminKecScope !== 'kb_sps_tpa'
+                      ? [{ label: 'TK', count: stats.siswaTK }]
+                      : []),
+                    ...(adminKecScope !== 'tk'
+                      ? [
+                          { label: 'SPS / Posyandu', count: stats.siswaSPS },
+                          { label: 'TPA', count: stats.siswaTPA },
+                        ]
+                      : []),
                   ].map((item, idx) => {
                     const pct =
                       stats.totalSiswa > 0
@@ -2323,15 +2389,29 @@ export default function DashboardPage() {
                 aria-label="Filter Jenjang Belum Unggah"
                 className="w-full text-xs border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/70 focus:bg-white text-slate-700 focus:ring-1 focus:ring-amber-500 focus:border-amber-500 outline-none transition"
               >
-                <option value="all">Semua Jenjang</option>
-                <option value="KB_PAUD">KB / PAUD</option>
-                <option value="TK">TK</option>
-                <option value="SPS_POSYANDU">SPS / Posyandu</option>
-                <option value="TPA">TPA</option>
-                <option value="PAUD">PAUD (Khusus)</option>
-                <option value="KB">KB (Khusus)</option>
-                <option value="SPS">SPS (Khusus)</option>
-                <option value="Posyandu">Posyandu (Khusus)</option>
+                <option value="all">
+                  {adminKecScope === 'tk'
+                    ? 'Semua (Khusus TK)'
+                    : adminKecScope === 'kb_sps_tpa'
+                      ? 'Semua (KB, SPS, TPA)'
+                      : 'Semua Jenjang'}
+                </option>
+                {adminKecScope !== 'tk' && (
+                  <option value="KB_PAUD">KB / PAUD</option>
+                )}
+                {adminKecScope !== 'kb_sps_tpa' && (
+                  <option value="TK">TK</option>
+                )}
+                {adminKecScope !== 'tk' && (
+                  <>
+                    <option value="SPS_POSYANDU">SPS / Posyandu</option>
+                    <option value="TPA">TPA</option>
+                    <option value="PAUD">PAUD (Khusus)</option>
+                    <option value="KB">KB (Khusus)</option>
+                    <option value="SPS">SPS (Khusus)</option>
+                    <option value="Posyandu">Posyandu (Khusus)</option>
+                  </>
+                )}
               </select>
             </div>
           </div>

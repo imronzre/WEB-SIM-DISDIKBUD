@@ -24,7 +24,12 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
-import { UserProfile, normalizeRole } from '@/lib/types';
+import {
+  UserProfile,
+  getAdminKecamatanScopeLabel,
+  normalizeAdminKecamatanScope,
+  normalizeRole,
+} from '@/lib/types';
 import { isSupabaseConfigured, createClient } from '@/lib/supabase/client';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
@@ -121,6 +126,19 @@ export default function AppLayout({
         'operator_sekolah'
       );
 
+      const rawProfileScope = (
+        profile as Record<string, unknown> | null
+      )?.jenjang_scope;
+      const resolvedJenjangScope =
+        resolvedRole === 'admin_kecamatan'
+          ? normalizeAdminKecamatanScope(
+              rawProfileScope ??
+                meta.jenjang_scope ??
+                localSaved?.jenjang_scope ??
+                matchedKecProfile?.jenjang_scope
+            )
+          : null;
+
       const uProfile: UserProfile = {
         id: profile?.id || user.id,
         email: profile?.email || user.email || '',
@@ -156,6 +174,7 @@ export default function AppLayout({
             meta.lembaga_nama ??
             localSaved?.lembaga_nama) ??
           null,
+        jenjang_scope: resolvedJenjangScope,
       };
 
       await AppDataStore.syncFromSupabase();
@@ -382,6 +401,12 @@ export default function AppLayout({
   );
   const isUnauthorizedPage = currentNavRule && !currentNavRule.routeRoles.includes(role);
 
+  const adminKecScope =
+    role === 'admin_kecamatan'
+      ? normalizeAdminKecamatanScope(currentUser.jenjang_scope)
+      : null;
+  const adminKecScopeLabel = getAdminKecamatanScopeLabel(adminKecScope);
+
   const roleDisplayInfo = {
     admin_dinas: {
       badge: 'Admin Dinas',
@@ -389,9 +414,13 @@ export default function AppLayout({
       desc: 'Bidang PAUDNI Disdikbud',
     },
     admin_kecamatan: {
-      badge: 'Admin Kecamatan',
+      badge: adminKecScopeLabel
+        ? `Admin Kecamatan (${adminKecScopeLabel})`
+        : 'Admin Kecamatan',
       badgeBg: 'bg-amber-100 text-amber-800 border-amber-200',
-      desc: currentUser.kecamatan_nama ? `Korwil Kec. ${currentUser.kecamatan_nama}` : 'Korwil Kecamatan',
+      desc: currentUser.kecamatan_nama
+        ? `Korwil Kec. ${currentUser.kecamatan_nama}`
+        : 'Korwil Kecamatan',
     },
     operator_sekolah: {
       badge: 'Operator Sekolah',
@@ -404,17 +433,38 @@ export default function AppLayout({
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
       {/* Top Banner Status */}
       <div className="fixed top-0 left-0 right-0 z-50 bg-slate-900 text-white text-xs px-4 py-2 flex items-center justify-between shadow no-print">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-blue-300 flex items-center gap-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-semibold text-blue-300 flex items-center gap-1.5 shrink-0">
             <Building2 className="w-3.5 h-3.5" />
             DISDIKBUD KAB. BOYOLALI
           </span>
-          <span className="text-slate-500">|</span>
-          <span className="text-slate-300 hidden sm:inline">Bidang PAUDNI</span>
+          <span className="text-slate-500 hidden sm:inline">|</span>
+          <span className="text-slate-300 hidden sm:inline shrink-0">Bidang PAUDNI</span>
           <span className="text-slate-500 hidden sm:inline">•</span>
-          <span className="text-slate-300">
-            Peran: <strong className="text-white capitalize">{roleDisplayInfo[role].badge}</strong>
+          <span className="text-slate-300 truncate">
+            Peran:{' '}
+            <strong className="text-white">
+              {role === 'admin_kecamatan' ? 'Admin Kecamatan' : roleDisplayInfo[role].badge}
+            </strong>
           </span>
+          {role === 'admin_kecamatan' && (
+            <>
+              <span className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold text-[10px] shrink-0 hidden md:inline-block">
+                Kec. {currentUser.kecamatan_nama || '-'}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded font-bold text-[10px] shrink-0 ${
+                  adminKecScope === 'tk'
+                    ? 'bg-blue-600/30 text-blue-200 border border-blue-400/40'
+                    : adminKecScope === 'kb_sps_tpa'
+                      ? 'bg-purple-600/30 text-purple-200 border border-purple-400/40'
+                      : 'bg-slate-700 text-slate-200'
+                }`}
+              >
+                Naungan: {adminKecScopeLabel || 'Semua Jenjang'}
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -470,12 +520,25 @@ export default function AppLayout({
 
         {/* User Card */}
         <div className="p-4 mx-3 my-3 bg-slate-50 rounded-xl border border-slate-100">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
             <span
               className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${roleDisplayInfo[role].badgeBg}`}
             >
-              {roleDisplayInfo[role].badge}
+              {role === 'admin_kecamatan' ? 'Admin Kecamatan' : roleDisplayInfo[role].badge}
             </span>
+            {role === 'admin_kecamatan' && (
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  adminKecScope === 'tk'
+                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                    : adminKecScope === 'kb_sps_tpa'
+                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                }`}
+              >
+                {adminKecScopeLabel || 'Semua Jenjang'}
+              </span>
+            )}
           </div>
           <p className="font-semibold text-xs text-slate-900 mt-2 truncate">
             {currentUser.nama}
@@ -486,6 +549,11 @@ export default function AppLayout({
           <p className="text-[10px] text-blue-700 font-medium mt-1 truncate">
             {roleDisplayInfo[role].desc}
           </p>
+          {role === 'admin_kecamatan' && (
+            <p className="text-[10px] text-slate-600 font-semibold mt-0.5 truncate">
+              Naungan: {adminKecScopeLabel || 'Semua Jenjang (Akun Lama)'}
+            </p>
+          )}
         </div>
 
         {/* Navigation Menu */}

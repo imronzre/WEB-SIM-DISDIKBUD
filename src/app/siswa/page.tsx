@@ -33,6 +33,9 @@ import {
   ParsedExcelRow,
   BulkImportResult,
   normalizeRole,
+  normalizeAdminKecamatanScope,
+  getAdminKecamatanScopeLabel,
+  isJenjangAllowedForScope,
 } from '@/lib/types';
 import { formatDateIndo, calculateAge } from '@/lib/utils';
 import {
@@ -160,11 +163,14 @@ function SiswaContent() {
       setCurrentUser(user);
       const ownKecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
       const ownKecName = (user.kecamatan_nama ?? '').trim().toLowerCase();
+      const adminScope = normalizeAdminKecamatanScope(user.jenjang_scope);
+      const allLembagaById = new Map(allLembaga.map((item) => [String(item.id), item]));
       const kecLembaga = allLembaga.filter(
         (item) =>
-          (ownKecId && String(item.kecamatan_id) === ownKecId) ||
-          (ownKecName &&
-            (item.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName)
+          ((ownKecId && String(item.kecamatan_id) === ownKecId) ||
+            (ownKecName &&
+              (item.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName)) &&
+          isJenjangAllowedForScope(item.jenjang, adminScope)
       );
       const allowedLembagaIds = new Set(
         kecLembaga.map((item) => String(item.id))
@@ -178,13 +184,20 @@ function SiswaContent() {
           : []
       );
       setSiswaList(
-        allSiswa.filter(
-          (s) =>
+        allSiswa.filter((s) => {
+          const matchKec =
             (ownKecId && String(s.kecamatan_id) === ownKecId) ||
             (ownKecName &&
               (s.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName) ||
-            allowedLembagaIds.has(String(s.lembaga_id))
-        )
+            allowedLembagaIds.has(String(s.lembaga_id));
+          if (!matchKec) return false;
+          if (!adminScope) return true;
+          const resolvedJenjang =
+            s.jenjang || allLembagaById.get(String(s.lembaga_id))?.jenjang;
+          return resolvedJenjang
+            ? isJenjangAllowedForScope(resolvedJenjang, adminScope)
+            : allowedLembagaIds.has(String(s.lembaga_id));
+        })
       );
       setSelectedKecamatan(ownKecId || 'none');
       if (
@@ -232,9 +245,17 @@ function SiswaContent() {
   if (!currentUser) return null;
 
   const role = normalizeRole(currentUser.role);
+  const adminKecScope =
+    role === 'admin_kecamatan'
+      ? normalizeAdminKecamatanScope(currentUser.jenjang_scope)
+      : null;
+  const adminKecScopeLabel = getAdminKecamatanScopeLabel(adminKecScope);
   const ownSchool = role === 'operator_sekolah' ? lembagaList[0] : undefined;
   const effectiveOperatorLembagaId =
     ownSchool?.id || currentUser.lembaga_id || '';
+  const lembagaJenjangById = new Map(
+    lembagaList.map((l) => [String(l.id), l.jenjang])
+  );
 
   const filteredSiswa = siswaList.filter((s) => {
     if (role === 'operator_sekolah') {
@@ -255,6 +276,14 @@ function SiswaContent() {
         (ownKecId && String(s.kecamatan_id) === ownKecId) ||
         allowedLembagaIds.has(String(s.lembaga_id));
       if (!matchKec) return false;
+      if (adminKecScope) {
+        const resolvedJenjang =
+          s.jenjang || lembagaJenjangById.get(String(s.lembaga_id));
+        const matchScope = resolvedJenjang
+          ? isJenjangAllowedForScope(resolvedJenjang, adminKecScope)
+          : allowedLembagaIds.has(String(s.lembaga_id));
+        if (!matchScope) return false;
+      }
     }
 
     if (
@@ -561,7 +590,9 @@ function SiswaContent() {
       role === 'operator_sekolah'
         ? ownSchool?.nama || currentUser.lembaga_nama || 'Lembaga'
         : role === 'admin_kecamatan'
-          ? `Kecamatan ${currentUser.kecamatan_nama || '-'}`
+          ? `Kecamatan ${currentUser.kecamatan_nama || '-'}${
+              adminKecScopeLabel ? ` (${adminKecScopeLabel})` : ''
+            }`
           : selectedLembaga !== 'all'
             ? lembagaList.find((l) => String(l.id) === String(selectedLembaga))?.nama ||
               'Lembaga Terpilih'
@@ -620,7 +651,7 @@ function SiswaContent() {
         role === 'operator_sekolah'
           ? `Kelola data peserta didik ${ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'lembaga yang Anda ampu'}`
           : role === 'admin_kecamatan'
-            ? `Data peserta didik wilayah Kecamatan ${currentUser.kecamatan_nama || ''}`
+            ? `Data peserta didik${adminKecScopeLabel ? ` naungan ${adminKecScopeLabel}` : ''} wilayah Kecamatan ${currentUser.kecamatan_nama || ''}`
             : 'Kelola, cari, dan telusuri data siswa jenjang TK, KB, SPS, dan TPA'
       }
       breadcrumbs={[{ label: 'Data Siswa' }]}
@@ -784,13 +815,25 @@ function SiswaContent() {
                 }}
                 className="w-full text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 outline-none"
               >
-                <option value="all">Semua Jenjang</option>
-                <option value="TK">TK (Taman Kanak-Kanak)</option>
-                <option value="PAUD">PAUD</option>
-                <option value="Posyandu">Posyandu</option>
-                <option value="KB">KB (Kelompok Bermain)</option>
-                <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
-                <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                <option value="all">
+                  {adminKecScope === 'tk'
+                    ? 'Semua (Khusus TK)'
+                    : adminKecScope === 'kb_sps_tpa'
+                      ? 'Semua (KB, SPS, TPA)'
+                      : 'Semua Jenjang'}
+                </option>
+                {adminKecScope !== 'kb_sps_tpa' && (
+                  <option value="TK">TK (Taman Kanak-Kanak)</option>
+                )}
+                {adminKecScope !== 'tk' && (
+                  <>
+                    <option value="PAUD">PAUD</option>
+                    <option value="Posyandu">Posyandu</option>
+                    <option value="KB">KB (Kelompok Bermain)</option>
+                    <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
+                    <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                  </>
+                )}
               </select>
             </div>
           </div>

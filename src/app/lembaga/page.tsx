@@ -35,6 +35,9 @@ import {
   StatusLembaga,
   BulkImportResult,
   normalizeRole,
+  normalizeAdminKecamatanScope,
+  getAdminKecamatanScopeLabel,
+  isJenjangAllowedForScope,
 } from '@/lib/types';
 import { formatDateIndo } from '@/lib/utils';
 
@@ -85,11 +88,13 @@ export default function LembagaPage() {
     if (role === 'admin_kecamatan') {
       const kecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
       const kecNama = (user.kecamatan_nama ?? '').trim().toLowerCase();
+      const adminScope = normalizeAdminKecamatanScope(user.jenjang_scope);
       l = l.filter(
         (item) =>
-          (kecId && String(item.kecamatan_id ?? '') === kecId) ||
-          (kecNama &&
-            (item.kecamatan_nama ?? '').trim().toLowerCase() === kecNama)
+          ((kecId && String(item.kecamatan_id ?? '') === kecId) ||
+            (kecNama &&
+              (item.kecamatan_nama ?? '').trim().toLowerCase() === kecNama)) &&
+          isJenjangAllowedForScope(item.jenjang, adminScope)
       );
       setSelectedKec(kecId || 'none');
       setKecamatanList(
@@ -128,6 +133,11 @@ export default function LembagaPage() {
   if (!currentUser) return null;
 
   const role = normalizeRole(currentUser.role);
+  const adminKecScope =
+    role === 'admin_kecamatan'
+      ? normalizeAdminKecamatanScope(currentUser.jenjang_scope)
+      : null;
+  const adminKecScopeLabel = getAdminKecamatanScopeLabel(adminKecScope);
 
   // Filtered List
   const filteredList = lembagaList.filter((l) => {
@@ -238,7 +248,9 @@ export default function LembagaPage() {
       role === 'operator_sekolah'
         ? lembagaList[0]?.nama || currentUser.lembaga_nama || 'Lembaga'
         : role === 'admin_kecamatan'
-          ? `Kecamatan ${currentUser.kecamatan_nama || kecamatanList[0]?.nama || '-'}`
+          ? `Kecamatan ${currentUser.kecamatan_nama || kecamatanList[0]?.nama || '-'}${
+              adminKecScopeLabel ? ` (${adminKecScopeLabel})` : ''
+            }`
           : selectedKec !== 'all'
             ? `Kecamatan ${
                 kecamatanList.find((k) => String(k.id) === String(selectedKec))
@@ -291,7 +303,11 @@ export default function LembagaPage() {
   return (
     <AppLayout
       title="Daftar Lembaga Pendidikan"
-      subtitle="Data lembaga TK, KB, SPS, dan TPA se-Kabupaten Boyolali"
+      subtitle={
+        role === 'admin_kecamatan'
+          ? `Data lembaga${adminKecScopeLabel ? ` naungan ${adminKecScopeLabel}` : ''} di Kecamatan ${currentUser.kecamatan_nama || kecamatanList[0]?.nama || ''}`
+          : 'Data lembaga TK, KB, SPS, dan TPA se-Kabupaten Boyolali'
+      }
       breadcrumbs={[{ label: 'Lembaga' }]}
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 no-print">
@@ -391,13 +407,25 @@ export default function LembagaPage() {
                 onChange={(e) => setSelectedJenjang(e.target.value)}
                 className="w-full text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white text-slate-700 focus:ring-1 focus:ring-blue-600 outline-none"
               >
-                <option value="all">Semua Jenjang</option>
-                <option value="TK">TK (Taman Kanak-Kanak)</option>
-                <option value="PAUD">PAUD</option>
-                <option value="Posyandu">Posyandu</option>
-                <option value="KB">KB (Kelompok Bermain)</option>
-                <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
-                <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                <option value="all">
+                  {adminKecScope === 'tk'
+                    ? 'Semua (Khusus TK)'
+                    : adminKecScope === 'kb_sps_tpa'
+                      ? 'Semua (KB, SPS, TPA)'
+                      : 'Semua Jenjang'}
+                </option>
+                {adminKecScope !== 'kb_sps_tpa' && (
+                  <option value="TK">TK (Taman Kanak-Kanak)</option>
+                )}
+                {adminKecScope !== 'tk' && (
+                  <>
+                    <option value="PAUD">PAUD</option>
+                    <option value="Posyandu">Posyandu</option>
+                    <option value="KB">KB (Kelompok Bermain)</option>
+                    <option value="SPS">SPS (Satuan PAUD Sejenis)</option>
+                    <option value="TPA">TPA (Taman Penitipan Anak)</option>
+                  </>
+                )}
               </select>
             </div>
           </div>

@@ -8,6 +8,63 @@ export type Role =
 
 export type Jenjang = 'TK' | 'KB' | 'SPS' | 'TPA' | 'PAUD' | 'Posyandu';
 
+export type AdminKecamatanJenjangScope = 'tk' | 'kb_sps_tpa';
+
+export const ADMIN_KECAMATAN_SCOPE_LABELS: Record<
+  AdminKecamatanJenjangScope,
+  string
+> = {
+  tk: 'TK',
+  kb_sps_tpa: 'KB, SPS, TPA',
+};
+
+export function normalizeAdminKecamatanScope(
+  raw?: unknown
+): AdminKecamatanJenjangScope | null {
+  const val = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (!val) return null;
+  if (val === 'tk' || val === 'tk_only') return 'tk';
+  if (
+    val === 'kb_sps_tpa' ||
+    val === 'kb-sps-tpa' ||
+    val === 'kb_sps' ||
+    val === 'paud' ||
+    val === 'non_tk'
+  ) {
+    return 'kb_sps_tpa';
+  }
+  return null;
+}
+
+export function getAdminKecamatanScopeLabel(scope?: unknown): string | null {
+  const normalized = normalizeAdminKecamatanScope(scope);
+  return normalized ? ADMIN_KECAMATAN_SCOPE_LABELS[normalized] : null;
+}
+
+export function isJenjangAllowedForScope(
+  jenjang?: string | null,
+  scope?: AdminKecamatanJenjangScope | null
+): boolean {
+  // Akun admin_kecamatan lama tanpa pengelompokan tetap diizinkan melihat semua jenjang di kecamatannya
+  if (!scope) return true;
+  const upper = String(jenjang || '')
+    .trim()
+    .toUpperCase();
+  if (!upper) return false;
+  if (scope === 'tk') {
+    return upper === 'TK';
+  }
+  return (
+    upper === 'KB' ||
+    upper === 'PAUD' ||
+    upper === 'SPS' ||
+    upper === 'POSYANDU' ||
+    upper === 'TPA'
+  );
+}
+
 export type StatusLembaga = 'Negeri' | 'Swasta';
 
 export function normalizeRole(role: string): 'admin_dinas' | 'admin_kecamatan' | 'operator_sekolah' {
@@ -51,6 +108,7 @@ export interface UserProfile {
   kecamatan_nama?: string | null;
   lembaga_id?: string | null;
   lembaga_nama?: string | null;
+  jenjang_scope?: AdminKecamatanJenjangScope | null;
   aktif?: boolean;
   created_at?: string;
 }

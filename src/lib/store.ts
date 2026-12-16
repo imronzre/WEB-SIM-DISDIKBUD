@@ -13,6 +13,8 @@ import {
   ParsedKecamatanExcelRow,
   BulkImportResult,
   normalizeRole,
+  normalizeAdminKecamatanScope,
+  isJenjangAllowedForScope,
 } from './types';
 import {
   normalizeOptionalNuptk,
@@ -279,16 +281,44 @@ export function getKecamatanProfiles(): Record<string, UserProfile> {
   const map: Record<string, UserProfile> = {};
   INITIAL_KECAMATAN.forEach((kec) => {
     const slug = kec.nama.toLowerCase().replace(/\s+/g, '');
-    const email = `korwil.${slug}@boyolali.go.id`;
-    map[email] = {
+    const emailTk = `korwil.tk.${slug}@boyolali.go.id`;
+    map[emailTk] = {
+      id: `usr-${kec.id}-tk`,
+      email: emailTk,
+      nama: `Admin Kecamatan ${kec.nama} (TK)`,
+      role: 'admin_kecamatan',
+      kecamatan_id: kec.id,
+      kecamatan_nama: kec.nama,
+      lembaga_id: null,
+      lembaga_nama: null,
+      jenjang_scope: 'tk',
+    };
+
+    const emailPaud = `korwil.paud.${slug}@boyolali.go.id`;
+    map[emailPaud] = {
+      id: `usr-${kec.id}-paud`,
+      email: emailPaud,
+      nama: `Admin Kecamatan ${kec.nama} (KB, SPS, TPA)`,
+      role: 'admin_kecamatan',
+      kecamatan_id: kec.id,
+      kecamatan_nama: kec.nama,
+      lembaga_id: null,
+      lembaga_nama: null,
+      jenjang_scope: 'kb_sps_tpa',
+    };
+
+    // Pertahankan email korwil lama sebagai fallback kompatibilitas akun lama
+    const emailLegacy = `korwil.${slug}@boyolali.go.id`;
+    map[emailLegacy] = {
       id: `usr-${kec.id}`,
-      email,
+      email: emailLegacy,
       nama: `Admin Kecamatan ${kec.nama}`,
       role: 'admin_kecamatan',
       kecamatan_id: kec.id,
       kecamatan_nama: kec.nama,
       lembaga_id: null,
       lembaga_nama: null,
+      jenjang_scope: null,
     };
   });
   return map;
@@ -605,6 +635,7 @@ export class AppDataStore {
             kecamatan_nama: resolvedKec.nama,
             lembaga_id: null,
             lembaga_nama: null,
+            jenjang_scope: normalizeAdminKecamatanScope(user.jenjang_scope),
           };
           if (
             isSupabaseConfigured() &&
@@ -3645,16 +3676,29 @@ export class AppDataStore {
 
     if (role === 'admin_kecamatan') {
       const kecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
+      const adminScope = normalizeAdminKecamatanScope(user.jenjang_scope);
+      const lembagaById = new Map(lembagaList.map((l) => [String(l.id), l]));
       lembagaList = kecId
-        ? lembagaList.filter((l) => String(l.kecamatan_id) === kecId)
+        ? lembagaList.filter(
+            (l) =>
+              String(l.kecamatan_id) === kecId &&
+              isJenjangAllowedForScope(l.jenjang, adminScope)
+          )
         : [];
       const allowedLembagaIds = new Set(lembagaList.map((l) => String(l.id)));
       siswaList = kecId
-        ? siswaList.filter(
-            (s) =>
+        ? siswaList.filter((s) => {
+            const matchKec =
               String(s.kecamatan_id) === kecId ||
-              allowedLembagaIds.has(String(s.lembaga_id))
-          )
+              allowedLembagaIds.has(String(s.lembaga_id));
+            if (!matchKec) return false;
+            if (!adminScope) return true;
+            const resolvedJenjang =
+              s.jenjang || lembagaById.get(String(s.lembaga_id))?.jenjang;
+            return resolvedJenjang
+              ? isJenjangAllowedForScope(resolvedJenjang, adminScope)
+              : allowedLembagaIds.has(String(s.lembaga_id));
+          })
         : [];
     } else if (role === 'operator_sekolah') {
       const lemId = user.lembaga_id ? String(user.lembaga_id) : '';

@@ -34,6 +34,9 @@ import {
     Jenjang,
     BulkImportResult,
     normalizeRole,
+    normalizeAdminKecamatanScope,
+    getAdminKecamatanScopeLabel,
+    isJenjangAllowedForScope,
 } from '@/lib/types';
 import {
     generatePTKTemplate,
@@ -191,11 +194,16 @@ function PTKContent() {
             setCurrentUser(user);
             const ownKecId = user.kecamatan_id ? String(user.kecamatan_id) : '';
             const ownKecName = (user.kecamatan_nama ?? '').trim().toLowerCase();
+            const adminScope = normalizeAdminKecamatanScope(user.jenjang_scope);
+            const allLembagaById = new Map(
+                allLembaga.map((item) => [String(item.id), item])
+            );
             const kecLembaga = allLembaga.filter(
                 (item) =>
-                    (ownKecId && String(item.kecamatan_id) === ownKecId) ||
-                    (ownKecName &&
-                        (item.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName)
+                    ((ownKecId && String(item.kecamatan_id) === ownKecId) ||
+                        (ownKecName &&
+                            (item.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName)) &&
+                    isJenjangAllowedForScope(item.jenjang, adminScope)
             );
             const allowedLembagaIds = new Set(
                 kecLembaga.map((item) => String(item.id))
@@ -209,13 +217,20 @@ function PTKContent() {
                     : []
             );
             setPtkList(
-                allPTK.filter(
-                    (p) =>
+                allPTK.filter((p) => {
+                    const matchKec =
                         (ownKecId && String(p.kecamatan_id) === ownKecId) ||
                         (ownKecName &&
                             (p.kecamatan_nama ?? '').trim().toLowerCase() === ownKecName) ||
-                        allowedLembagaIds.has(String(p.lembaga_id))
-                )
+                        allowedLembagaIds.has(String(p.lembaga_id));
+                    if (!matchKec) return false;
+                    if (!adminScope) return true;
+                    const resolvedJenjang =
+                        p.jenjang || allLembagaById.get(String(p.lembaga_id))?.jenjang;
+                    return resolvedJenjang
+                        ? isJenjangAllowedForScope(resolvedJenjang, adminScope)
+                        : allowedLembagaIds.has(String(p.lembaga_id));
+                })
             );
             setSelectedKecamatan(ownKecId || 'none');
             if (
@@ -264,9 +279,17 @@ function PTKContent() {
     if (!currentUser) return null;
 
     const role = normalizeRole(currentUser.role);
+    const adminKecScope =
+        role === 'admin_kecamatan'
+            ? normalizeAdminKecamatanScope(currentUser.jenjang_scope)
+            : null;
+    const adminKecScopeLabel = getAdminKecamatanScopeLabel(adminKecScope);
     const ownSchool = role === 'operator_sekolah' ? lembagaList[0] : undefined;
     const effectiveOperatorLembagaId =
         ownSchool?.id || currentUser.lembaga_id || '';
+    const lembagaJenjangById = new Map(
+        lembagaList.map((l) => [String(l.id), l.jenjang])
+    );
 
     const filteredPTK = ptkList.filter((p) => {
         if (role === 'operator_sekolah') {
@@ -287,6 +310,14 @@ function PTKContent() {
                 (ownKecId && String(p.kecamatan_id) === ownKecId) ||
                 allowedLembagaIds.has(String(p.lembaga_id));
             if (!matchKec) return false;
+            if (adminKecScope) {
+                const resolvedJenjang =
+                    p.jenjang || lembagaJenjangById.get(String(p.lembaga_id));
+                const matchScope = resolvedJenjang
+                    ? isJenjangAllowedForScope(resolvedJenjang, adminKecScope)
+                    : allowedLembagaIds.has(String(p.lembaga_id));
+                if (!matchScope) return false;
+            }
         }
 
         if (
@@ -352,7 +383,9 @@ function PTKContent() {
             role === 'operator_sekolah'
                 ? ownSchool?.nama || currentUser.lembaga_nama || 'Lembaga'
                 : role === 'admin_kecamatan'
-                    ? `Kecamatan ${currentUser.kecamatan_nama || '-'}`
+                    ? `Kecamatan ${currentUser.kecamatan_nama || '-'}${
+                          adminKecScopeLabel ? ` (${adminKecScopeLabel})` : ''
+                      }`
                     : selectedLembaga !== 'all'
                         ? lembagaList.find((l) => String(l.id) === String(selectedLembaga))
                               ?.nama || 'Lembaga Terpilih'
@@ -647,7 +680,7 @@ function PTKContent() {
                 role === 'operator_sekolah'
                     ? `Kelola data Kepala Sekolah dan Guru ${ownSchool?.nama || currentUser.lembaga_nama || currentUser.nama || 'lembaga yang Anda ampu'}`
                     : role === 'admin_kecamatan'
-                        ? `Data Kepala Sekolah dan Guru di Kecamatan ${currentUser.kecamatan_nama || ''}`
+                        ? `Data Kepala Sekolah dan Guru${adminKecScopeLabel ? ` naungan ${adminKecScopeLabel}` : ''} di Kecamatan ${currentUser.kecamatan_nama || ''}`
                         : 'Kelola dan pantau data Kepala Sekolah dan Guru se-Kabupaten Boyolali'
             }
             breadcrumbs={[{ label: 'Data PTK' }]}

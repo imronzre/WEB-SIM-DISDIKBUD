@@ -29,7 +29,16 @@ import {
 import { exportTableToExcel } from '@/lib/excel';
 import { AppDataStore, getKecamatanProfiles } from '@/lib/store';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
-import { UserProfile, Kecamatan, Lembaga, Jenjang, normalizeRole } from '@/lib/types';
+import {
+  UserProfile,
+  Kecamatan,
+  Lembaga,
+  Jenjang,
+  AdminKecamatanJenjangScope,
+  normalizeRole,
+  normalizeAdminKecamatanScope,
+  getAdminKecamatanScopeLabel,
+} from '@/lib/types';
 import { formatDateIndo } from '@/lib/utils';
 
 const DEFAULT_PASSWORD = '123456';
@@ -175,6 +184,7 @@ function mergeKecamatanUsers(
         role: existing.role || ku.role,
         kecamatan_id: existing.kecamatan_id ?? ku.kecamatan_id,
         kecamatan_nama: existing.kecamatan_nama ?? ku.kecamatan_nama,
+        jenjang_scope: existing.jenjang_scope ?? ku.jenjang_scope ?? null,
         password: existing.password || DEFAULT_PASSWORD,
         password_status: existing.password_status || 'default',
       });
@@ -218,6 +228,9 @@ export default function PenggunaPage() {
   const [editEmail, setEditEmail] = useState('');
   const [editRole, setEditRole] = useState<'admin_dinas' | 'admin_kecamatan' | 'operator_sekolah'>('operator_sekolah');
   const [editKecamatanId, setEditKecamatanId] = useState('');
+  const [editKecamatanScope, setEditKecamatanScope] = useState<
+    AdminKecamatanJenjangScope | ''
+  >('tk');
   const [editLembagaId, setEditLembagaId] = useState('');
   const [editLembagaNama, setEditLembagaNama] = useState('');
   const [editLembagaJenjang, setEditLembagaJenjang] = useState<Jenjang>('TK');
@@ -244,6 +257,8 @@ export default function PenggunaPage() {
   const [formEmail, setFormEmail] = useState('');
   const [formRole, setFormRole] = useState<CreatableRole>('operator_sekolah');
   const [formKecamatanId, setFormKecamatanId] = useState('');
+  const [formKecamatanScope, setFormKecamatanScope] =
+    useState<AdminKecamatanJenjangScope>('tk');
   const [formLembagaId, setFormLembagaId] = useState('');
   const [formLembagaNama, setFormLembagaNama] = useState('');
   const [formLembagaJenjang, setFormLembagaJenjang] = useState<Jenjang>('TK');
@@ -597,6 +612,8 @@ export default function PenggunaPage() {
           lembaga_id: resolvedLembagaId,
           lembaga_nama: resolvedLembagaNama,
           jenjang: matchedLembaga?.jenjang || formLembagaJenjang,
+          jenjang_scope:
+            formRole === 'admin_kecamatan' ? formKecamatanScope : null,
         }),
       });
 
@@ -611,6 +628,12 @@ export default function PenggunaPage() {
       const passwordStatus =
         cleanPassword === DEFAULT_PASSWORD ? ('default' as const) : ('changed' as const);
 
+      const resolvedScopeValue =
+        formRole === 'admin_kecamatan'
+          ? normalizeAdminKecamatanScope(data.jenjang_scope) || formKecamatanScope
+          : null;
+      const scopeLabelText = getAdminKecamatanScopeLabel(resolvedScopeValue);
+
       const newUser: ManagedUser = {
         id: data.id || `usr-${Date.now()}`,
         nama: cleanNama,
@@ -622,6 +645,7 @@ export default function PenggunaPage() {
         kecamatan_nama: data.kecamatan_nama ?? resolvedKecamatanNama,
         lembaga_id: data.lembaga_id ?? resolvedLembagaId,
         lembaga_nama: data.lembaga_nama ?? resolvedLembagaNama,
+        jenjang_scope: resolvedScopeValue,
         created_at: new Date().toISOString(),
       };
 
@@ -630,7 +654,7 @@ export default function PenggunaPage() {
 
       await AppDataStore.addActivityLog(
         'BUAT_AKUN',
-        `Membuat akun ${newUser.nama} (${newUser.email}) peran ${newUser.role}${resolvedLembagaNama ? ` • ${resolvedLembagaNama}` : ''}${resolvedKecamatanNama ? ` Kec. ${resolvedKecamatanNama}` : ''}`,
+        `Membuat akun ${newUser.nama} (${newUser.email}) peran ${newUser.role}${resolvedLembagaNama ? ` • ${resolvedLembagaNama}` : ''}${resolvedKecamatanNama ? ` Kec. ${resolvedKecamatanNama}` : ''}${scopeLabelText ? ` (${scopeLabelText})` : ''}`,
         currentUser
       );
 
@@ -641,10 +665,11 @@ export default function PenggunaPage() {
       setFormEmail('');
       setFormLembagaId('');
       setFormLembagaNama('');
+      setFormKecamatanScope('tk');
       setFormPassword(DEFAULT_PASSWORD);
       setIsAddModalOpen(false);
       showToast(
-        `Akun ${newUser.nama} berhasil dibuat${resolvedLembagaNama ? ` untuk ${resolvedLembagaNama}` : ''}${resolvedKecamatanNama ? ` (Kec. ${resolvedKecamatanNama})` : ''}.`
+        `Akun ${newUser.nama} berhasil dibuat${resolvedLembagaNama ? ` untuk ${resolvedLembagaNama}` : ''}${resolvedKecamatanNama ? ` (Kec. ${resolvedKecamatanNama}${scopeLabelText ? ` • ${scopeLabelText}` : ''})` : ''}.`
       );
     } catch (err: unknown) {
       const msg =
@@ -676,6 +701,11 @@ export default function PenggunaPage() {
     setEditNewPassword('');
     setShowEditPassword(false);
     setEditKecamatanId(resolvedKecId ? String(resolvedKecId) : '');
+    setEditKecamatanScope(
+      uRole === 'admin_kecamatan'
+        ? normalizeAdminKecamatanScope(userItem.jenjang_scope) ?? ''
+        : 'tk'
+    );
 
     if (linkedLem) {
       setEditLembagaId(String(linkedLem.id));
@@ -838,6 +868,11 @@ export default function PenggunaPage() {
         }
       }
 
+      const resolvedEditScope =
+        editRole === 'admin_kecamatan'
+          ? normalizeAdminKecamatanScope(editKecamatanScope)
+          : null;
+
       let apiUser: Partial<ManagedUser> | null = null;
       if (usingSupabase && isUuidTarget) {
         const res = await fetch('/api/pengguna', {
@@ -854,6 +889,7 @@ export default function PenggunaPage() {
             lembaga_id: resolvedLemId,
             lembaga_nama: resolvedLemNama,
             jenjang: selectedExistingLembaga?.jenjang || editLembagaJenjang,
+            jenjang_scope: resolvedEditScope,
             aktif: editAktif,
             ...(cleanNewPassword ? { password: cleanNewPassword } : {}),
           }),
@@ -873,6 +909,16 @@ export default function PenggunaPage() {
           : ('changed' as const)
         : editTargetUser.password_status || 'default';
 
+      const finalScope =
+        (apiUser?.role || editRole) === 'admin_kecamatan'
+          ? normalizeAdminKecamatanScope(
+              apiUser && 'jenjang_scope' in apiUser
+                ? apiUser.jenjang_scope
+                : resolvedEditScope
+            )
+          : null;
+      const finalScopeLabel = getAdminKecamatanScopeLabel(finalScope);
+
       const finalUserFields = {
         nama: apiUser?.nama || cleanNama,
         email: apiUser?.email || cleanEmail,
@@ -891,6 +937,7 @@ export default function PenggunaPage() {
           apiUser?.lembaga_nama !== undefined
             ? apiUser.lembaga_nama
             : resolvedLemNama,
+        jenjang_scope: finalScope,
         password_status: nextPasswordStatus,
         aktif: apiUser?.aktif !== undefined ? apiUser.aktif : editAktif,
       };
@@ -910,7 +957,7 @@ export default function PenggunaPage() {
 
       await AppDataStore.addActivityLog(
         'UBAH_AKUN',
-        `Mengubah akun ${finalUserFields.nama} (${finalUserFields.email}) • Peran: ${finalUserFields.role}${finalUserFields.lembaga_nama ? ` • ${finalUserFields.lembaga_nama}` : ''}${finalUserFields.kecamatan_nama ? ` Kec. ${finalUserFields.kecamatan_nama}` : ''} • Status: ${finalUserFields.aktif ? 'Aktif' : 'Nonaktif'}${cleanNewPassword ? ' • Kata sandi diperbarui' : ''}`,
+        `Mengubah akun ${finalUserFields.nama} (${finalUserFields.email}) • Peran: ${finalUserFields.role}${finalUserFields.lembaga_nama ? ` • ${finalUserFields.lembaga_nama}` : ''}${finalUserFields.kecamatan_nama ? ` Kec. ${finalUserFields.kecamatan_nama}` : ''}${finalScopeLabel ? ` (${finalScopeLabel})` : ''} • Status: ${finalUserFields.aktif ? 'Aktif' : 'Nonaktif'}${cleanNewPassword ? ' • Kata sandi diperbarui' : ''}`,
         currentUser
       );
 
@@ -1114,11 +1161,16 @@ export default function PenggunaPage() {
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
+      const scopeLabel =
+        uRole === 'admin_kecamatan'
+          ? getAdminKecamatanScopeLabel(u.jenjang_scope) || ''
+          : '';
       return (
         u.nama.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
         resolvedLemNama.toLowerCase().includes(q) ||
         resolvedKecNama.toLowerCase().includes(q) ||
+        scopeLabel.toLowerCase().includes(q) ||
         (linkedLem?.jenjang && linkedLem.jenjang.toLowerCase().includes(q))
       );
     }
@@ -1151,11 +1203,15 @@ export default function PenggunaPage() {
       const resolvedKecNama =
         u.kecamatan_nama || linkedLem?.kecamatan_nama || '-';
       const uRole = normalizeRole(u.role);
+      const scopeLabel =
+        uRole === 'admin_kecamatan'
+          ? getAdminKecamatanScopeLabel(u.jenjang_scope)
+          : null;
       const roleLabel =
         uRole === 'admin_dinas'
           ? 'Admin Dinas'
           : uRole === 'admin_kecamatan'
-            ? 'Admin Kecamatan'
+            ? `Admin Kecamatan${scopeLabel ? ` (${scopeLabel})` : ''}`
             : 'Operator Sekolah';
       const statusSandi =
         (u.password_status || 'default') === 'default'
@@ -1380,6 +1436,25 @@ export default function PenggunaPage() {
                             Kec. {resolvedKecNama}
                           </p>
                         )}
+                        {uRole === 'admin_kecamatan' && (() => {
+                          const kecScope = normalizeAdminKecamatanScope(u.jenjang_scope);
+                          const scopeLabel = getAdminKecamatanScopeLabel(kecScope);
+                          return scopeLabel ? (
+                            <span
+                              className={`inline-block mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                kecScope === 'tk'
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-purple-50 text-purple-700 border-purple-200'
+                              }`}
+                            >
+                              Naungan: {scopeLabel}
+                            </span>
+                          ) : (
+                            <span className="inline-block mt-1 text-[10px] text-slate-400">
+                              Naungan: Semua (Akun Lama)
+                            </span>
+                          );
+                        })()}
                         {!resolvedLemNama && !resolvedKecNama && (
                           <span className="text-slate-400">Dinas</span>
                         )}
@@ -1483,7 +1558,11 @@ export default function PenggunaPage() {
                       {uRole === 'admin_dinas'
                         ? 'Admin Dinas'
                         : uRole === 'admin_kecamatan'
-                          ? 'Admin Kecamatan'
+                          ? `Admin Kecamatan${
+                              getAdminKecamatanScopeLabel(u.jenjang_scope)
+                                ? ` (${getAdminKecamatanScopeLabel(u.jenjang_scope)})`
+                                : ''
+                            }`
                           : 'Operator Sekolah'}
                     </td>
                     <td className="py-1.5 px-2">
@@ -1684,21 +1763,42 @@ export default function PenggunaPage() {
               )}
             </>
           ) : (
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Kecamatan *
-              </label>
-              <select
-                value={formKecamatanId}
-                onChange={(e) => setFormKecamatanId(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
-              >
-                {kecamatanList.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    Kec. {k.nama}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Kecamatan *
+                </label>
+                <select
+                  value={formKecamatanId}
+                  onChange={(e) => setFormKecamatanId(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                >
+                  {kecamatanList.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      Kec. {k.nama}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Kelompok Naungan / Jenjang *
+                </label>
+                <select
+                  value={formKecamatanScope}
+                  onChange={(e) =>
+                    setFormKecamatanScope(e.target.value as AdminKecamatanJenjangScope)
+                  }
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                >
+                  <option value="tk">TK Saja (Khusus Jenjang TK)</option>
+                  <option value="kb_sps_tpa">Gabungan KB, SPS, dan TPA</option>
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Setiap kecamatan dibagi menjadi 2 kelompok admin: khusus <strong>TK</strong> atau gabungan <strong>KB, SPS, TPA</strong>.
+                </p>
+              </div>
             </div>
           )}
 
@@ -1814,8 +1914,13 @@ export default function PenggunaPage() {
                     if (chosen?.kecamatan_id) {
                       setEditKecamatanId(String(chosen.kecamatan_id));
                     }
-                  } else if (nextRole === 'admin_kecamatan' && !editKecamatanId && kecamatanList[0]) {
-                    setEditKecamatanId(String(kecamatanList[0].id));
+                  } else if (nextRole === 'admin_kecamatan') {
+                    if (!editKecamatanId && kecamatanList[0]) {
+                      setEditKecamatanId(String(kecamatanList[0].id));
+                    }
+                    if (!editKecamatanScope) {
+                      setEditKecamatanScope('tk');
+                    }
                   }
                 }}
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
@@ -1954,21 +2059,45 @@ export default function PenggunaPage() {
               )}
             </>
           ) : (
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                Kecamatan *
-              </label>
-              <select
-                value={editKecamatanId}
-                onChange={(e) => setEditKecamatanId(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
-              >
-                {kecamatanList.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    Kec. {k.nama}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Kecamatan *
+                </label>
+                <select
+                  value={editKecamatanId}
+                  onChange={(e) => setEditKecamatanId(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                >
+                  {kecamatanList.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      Kec. {k.nama}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Kelompok Naungan / Jenjang
+                </label>
+                <select
+                  value={editKecamatanScope}
+                  onChange={(e) =>
+                    setEditKecamatanScope(
+                      e.target.value as AdminKecamatanJenjangScope | ''
+                    )
+                  }
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white outline-none focus:ring-1 focus:ring-blue-600"
+                >
+                  <option value="tk">TK Saja (Khusus Jenjang TK)</option>
+                  <option value="kb_sps_tpa">Gabungan KB, SPS, dan TPA</option>
+                  <option value="">Semua Jenjang (Akun Lama / Fallback)</option>
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Menentukan apakah akun admin kecamatan ini hanya menampilkan data <strong>TK</strong> atau gabungan <strong>KB, SPS, TPA</strong>.
+                </p>
+              </div>
             </div>
           )}
 

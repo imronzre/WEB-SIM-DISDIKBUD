@@ -31,6 +31,8 @@ import {
   Lembaga,
   UserProfile,
   normalizeRole,
+  normalizeAdminKecamatanScope,
+  isJenjangAllowedForScope,
 } from '@/lib/types';
 import { formatDateTimeIndo } from '@/lib/utils';
 
@@ -176,7 +178,7 @@ export default function LogAktivitasPage() {
 
   // Scope per role:
   // - admin_dinas: seluruh kabupaten
-  // - admin_kecamatan: seluruh aktivitas dalam kecamatannya
+  // - admin_kecamatan: seluruh aktivitas dalam kecamatannya (serta naungan TK / KB, SPS, TPA)
   // - operator_sekolah: riwayat milik akun atau lembaganya
   const scopedLogs = useMemo(() => {
     if (!currentUser) return [];
@@ -187,18 +189,37 @@ export default function LogAktivitasPage() {
         ? String(currentUser.kecamatan_id)
         : '';
       const ownKecName = (currentUser.kecamatan_nama || '').trim().toLowerCase();
+      const adminScope = normalizeAdminKecamatanScope(currentUser.jenjang_scope);
+      const lembagaById = new Map(lembagaList.map((l) => [String(l.id), l]));
+      const allowedLembagaIds = new Set(
+        lembagaList
+          .filter(
+            (l) =>
+              ((ownKecId && String(l.kecamatan_id) === ownKecId) ||
+                (ownKecName &&
+                  (l.kecamatan_nama || '').trim().toLowerCase() === ownKecName)) &&
+              isJenjangAllowedForScope(l.jenjang, adminScope)
+          )
+          .map((l) => String(l.id))
+      );
+
       return allLogs.filter((l) => {
         if (String(l.user_id || '') === String(currentUser.id)) return true;
-        if (ownKecId && String(l.kecamatan_id || '') === ownKecId) return true;
-        if (
-          ownKecName &&
-          ((l.kecamatan_nama || '').trim().toLowerCase() === ownKecName ||
-            (l.detail || '').toLowerCase().includes(`kec. ${ownKecName}`) ||
-            (l.detail || '').toLowerCase().includes(`kecamatan ${ownKecName}`))
-        ) {
-          return true;
+        const matchKec =
+          (ownKecId && String(l.kecamatan_id || '') === ownKecId) ||
+          (ownKecName &&
+            ((l.kecamatan_nama || '').trim().toLowerCase() === ownKecName ||
+              (l.detail || '').toLowerCase().includes(`kec. ${ownKecName}`) ||
+              (l.detail || '').toLowerCase().includes(`kecamatan ${ownKecName}`)));
+        if (!matchKec) return false;
+        if (adminScope && l.lembaga_id) {
+          const lem = lembagaById.get(String(l.lembaga_id));
+          if (lem) {
+            return isJenjangAllowedForScope(lem.jenjang, adminScope);
+          }
+          return allowedLembagaIds.has(String(l.lembaga_id));
         }
-        return false;
+        return true;
       });
     }
 
@@ -242,7 +263,12 @@ export default function LogAktivitasPage() {
       const ownKecId = currentUser.kecamatan_id
         ? String(currentUser.kecamatan_id)
         : '';
-      return lembagaList.filter((l) => String(l.kecamatan_id) === ownKecId);
+      const adminScope = normalizeAdminKecamatanScope(currentUser.jenjang_scope);
+      return lembagaList.filter(
+        (l) =>
+          String(l.kecamatan_id) === ownKecId &&
+          isJenjangAllowedForScope(l.jenjang, adminScope)
+      );
     }
     const ownLemId = currentUser.lembaga_id ? String(currentUser.lembaga_id) : '';
     return lembagaList.filter((l) => String(l.id) === ownLemId);
