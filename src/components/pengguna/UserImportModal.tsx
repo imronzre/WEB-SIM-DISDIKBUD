@@ -542,6 +542,9 @@ export const UserImportModal: React.FC<UserImportModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-2 border-t border-slate-200/80 text-[11px] text-slate-600">
             <p>
+              • <strong>Nama Lengkap</strong>: Nama lembaga/instansi atau wilayah kecamatan
+            </p>
+            <p>
               • <strong>Role valid</strong>: <code>operator_sekolah</code>,{' '}
               <code>admin_kecamatan</code>, <code>admin_dinas</code>
             </p>
@@ -550,12 +553,14 @@ export const UserImportModal: React.FC<UserImportModalProps> = ({
               <code>KB, SPS, TPA</code>
             </p>
             <p>
-              • <strong>Password</strong>: Min. 6 karakter (kosong = otomatis{' '}
-              <code>123456</code>)
+              • <strong>Jenjang Lembaga</strong>: <code>TK</code>, <code>PAUD</code>,{' '}
+              <code>Posyandu</code>, <code>KB</code>, <code>SPS</code>, <code>TPA</code>
             </p>
             <p>
-              • <strong>Lembaga (Operator)</strong>: Wajib diisi; jika belum ada di
-              kecamatan tsb otomatis dibuat
+              • <strong>Password</strong>: Opsional (kosong = <code>123456</code>, isi min. 6 karakter)
+            </p>
+            <p>
+              • <strong>Lembaga (Operator)</strong>: Wajib diisi; otomatis dibuat jika belum ada
             </p>
           </div>
         </div>

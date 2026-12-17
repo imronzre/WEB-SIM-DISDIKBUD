@@ -267,7 +267,9 @@ export function parseAndValidateExcel(buffer: ArrayBuffer): {
   invalidRowsCount: number;
 } {
   const wb = XLSX.read(buffer, { type: 'array' });
-  const firstSheetName = wb.SheetNames[0];
+  const firstSheetName =
+    wb.SheetNames.find((name) => !name.toLowerCase().includes('petunjuk')) ||
+    wb.SheetNames[0];
   const ws = wb.Sheets[firstSheetName];
   const rawRows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, {
     defval: '',
@@ -505,7 +507,9 @@ export function parseAndValidatePTKExcel(buffer: ArrayBuffer): {
   invalidRowsCount: number;
 } {
   const wb = XLSX.read(buffer, { type: 'array' });
-  const firstSheetName = wb.SheetNames[0];
+  const firstSheetName =
+    wb.SheetNames.find((name) => !name.toLowerCase().includes('petunjuk')) ||
+    wb.SheetNames[0];
   const ws = wb.Sheets[firstSheetName];
   const rawRows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, {
     defval: '',
@@ -761,7 +765,9 @@ export function parseAndValidateLembagaExcel(buffer: ArrayBuffer): {
   invalidRowsCount: number;
 } {
   const wb = XLSX.read(buffer, { type: 'array' });
-  const firstSheetName = wb.SheetNames[0];
+  const firstSheetName =
+    wb.SheetNames.find((name) => !name.toLowerCase().includes('petunjuk')) ||
+    wb.SheetNames[0];
   const ws = wb.Sheets[firstSheetName];
   const rawRows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, {
     defval: '',
@@ -903,7 +909,9 @@ export function parseAndValidateKecamatanExcel(buffer: ArrayBuffer): {
   invalidRowsCount: number;
 } {
   const wb = XLSX.read(buffer, { type: 'array' });
-  const firstSheetName = wb.SheetNames[0];
+  const firstSheetName =
+    wb.SheetNames.find((name) => !name.toLowerCase().includes('petunjuk')) ||
+    wb.SheetNames[0];
   const ws = wb.Sheets[firstSheetName];
   const rawRows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, {
     defval: '',
@@ -993,7 +1001,7 @@ const USER_TEMPLATE_HEADERS = [
 
 const USER_TEMPLATE_SAMPLE_ROWS: string[][] = [
   [
-    'Admin Kecamatan Boyolali (TK)',
+    'Kecamatan Boyolali (TK)',
     'korwil.tk.boyolali@boyolali.go.id',
     '123456',
     'admin_kecamatan',
@@ -1003,7 +1011,7 @@ const USER_TEMPLATE_SAMPLE_ROWS: string[][] = [
     '',
   ],
   [
-    'Admin Kecamatan Boyolali (KB, SPS, TPA)',
+    'Kecamatan Boyolali (KB, SPS, TPA)',
     'korwil.paud.boyolali@boyolali.go.id',
     '123456',
     'admin_kecamatan',
@@ -1013,7 +1021,7 @@ const USER_TEMPLATE_SAMPLE_ROWS: string[][] = [
     '',
   ],
   [
-    'Operator TK Negeri Pembina Boyolali',
+    'TK Negeri Pembina Boyolali',
     'tk.pembina.boyolali@boyolali.go.id',
     '123456',
     'operator_sekolah',
@@ -1023,7 +1031,7 @@ const USER_TEMPLATE_SAMPLE_ROWS: string[][] = [
     'TK',
   ],
   [
-    'Operator PAUD Permata Hati',
+    'PAUD Permata Hati',
     'paud.permata.ampel@boyolali.go.id',
     '123456',
     'operator_sekolah',
@@ -1054,14 +1062,14 @@ export function generateUserImportTemplate(): Uint8Array {
 
   const instructionData = [
     ['PETUNJUK PENGISIAN TEMPLATE IMPORT AKUN SIM-PAUDNI BOYOLALI'],
-    ['1. Nama Lengkap: WAJIB diisi.'],
-    ['2. Email: WAJIB diisi, format email valid, dan belum terdaftar di sistem.'],
+    ['1. Nama Lengkap: WAJIB diisi dengan nama lembaga/instansi atau nama wilayah kecamatan (contoh: TK Negeri Pembina Boyolali, PAUD Permata Hati, Kecamatan Boyolali (TK)).'],
+    ['2. Email: WAJIB diisi dengan format email yang valid dan belum terdaftar di sistem.'],
     ['3. Password: Opsional. Jika dikosongkan otomatis menjadi "123456". Jika diisi, minimal 6 karakter.'],
     ['4. Role: Wajib salah satu dari: "operator_sekolah", "admin_kecamatan", atau "admin_dinas".'],
     ['5. Kecamatan: WAJIB untuk role "admin_kecamatan" dan "operator_sekolah" (contoh: Boyolali, Banyudono, Ampel).'],
     ['6. Naungan / Kelompok (khusus admin_kecamatan): Isi "TK" (khusus TK) atau "KB, SPS, TPA" (gabungan KB, SPS, TPA).'],
     ['7. Nama Lembaga (khusus operator_sekolah): WAJIB diisi. Jika belum terdaftar di kecamatan tersebut, otomatis dibuatkan.'],
-    ['8. Jenjang Lembaga (khusus operator_sekolah): TK, PAUD, Posyandu, KB, SPS, atau TPA (default mengikuti nama / TK).'],
+    ['8. Jenjang Lembaga (khusus operator_sekolah): Isi salah satu dari TK, PAUD, Posyandu, KB, SPS, atau TPA (default mengikuti nama lembaga / TK).'],
     ['9. Akun dengan email yang sudah ada atau duplikat dalam file akan otomatis dilewati tanpa memblokir baris valid lainnya.'],
   ];
   const wsPetunjuk = XLSX.utils.aoa_to_sheet(instructionData);
@@ -1147,6 +1155,22 @@ function parseUserNaunganInput(raw: string): {
   return { provided: true, scope: null };
 }
 
+function isKnownLembagaJenjangInput(raw: string): boolean {
+  const upper = raw.trim().toUpperCase();
+  if (!upper) return true;
+  return (
+    upper === 'TK' ||
+    upper === 'PAUD' ||
+    upper === 'POSYANDU' ||
+    upper === 'KB' ||
+    upper.includes('KELOMPOK BERMAIN') ||
+    upper === 'SPS' ||
+    upper.includes('SATUAN PAUD') ||
+    upper === 'TPA' ||
+    upper.includes('PENITIPAN')
+  );
+}
+
 function inferUserLembagaJenjang(jenjangRaw: string, lembagaNama: string): Jenjang {
   if (jenjangRaw.trim()) {
     return normalizeLembagaJenjang(jenjangRaw);
@@ -1187,7 +1211,9 @@ export function parseAndValidateUsersImport(
     wb = XLSX.read(buffer, { type: 'array' });
   }
 
-  const firstSheetName = wb.SheetNames[0];
+  const firstSheetName =
+    wb.SheetNames.find((name) => !name.toLowerCase().includes('petunjuk')) ||
+    wb.SheetNames[0];
   const ws = wb.Sheets[firstSheetName];
   const rawRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(ws, {
     defval: '',
@@ -1335,8 +1361,15 @@ export function parseAndValidateUsersImport(
       }
     }
 
-    if (effectiveRole === 'operator_sekolah' && !lembagaNama) {
-      errors.push('Nama Lembaga wajib diisi untuk role operator_sekolah');
+    if (effectiveRole === 'operator_sekolah') {
+      if (!lembagaNama) {
+        errors.push('Nama Lembaga wajib diisi untuk role operator_sekolah');
+      }
+      if (jenjangRaw.trim() && !isKnownLembagaJenjangInput(jenjangRaw)) {
+        errors.push(
+          `Jenjang Lembaga "${jenjangRaw}" tidak valid (gunakan: TK, PAUD, Posyandu, KB, SPS, atau TPA)`
+        );
+      }
     }
 
     if (email && emailRegex.test(email)) {
